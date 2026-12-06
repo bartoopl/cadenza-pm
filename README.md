@@ -32,6 +32,16 @@ npm run dev
 
 Health check: `GET /health`.
 
+Meeting Capture & Consent API (see
+[`.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md`](.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md)
+and [`BACKWARD_COMPATIBILITY.md`](BACKWARD_COMPATIBILITY.md) for the full
+contract): `POST /calendar/connect`, `POST /meetings/:id/assign`,
+`POST /meetings/:id/ignore`, `POST /meetings/:id/discard`. The real
+`CalendarAdapter`/`MeetingBotAdapter` implementations call Google Calendar
+and Vexa respectively, configured via the `GOOGLE_OAUTH_*`/`VEXA_*`
+variables in `.env.example`; without them configured, those two routes'
+underlying operations fail clearly rather than silently no-op.
+
 ## Scripts
 
 | Script | Purpose |
