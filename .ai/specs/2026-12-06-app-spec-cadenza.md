@@ -1212,14 +1212,14 @@ N/A — Portal NOT USED (§2).
 | Auto-delegate in Linear | C3 (issue-update) | none | app + external | 1 | thin wrapper over a native mutation |
 | Needs-Your-Call UI | none (new) | medium | app | 3 | |
 
-#### WF5: PR loop to gated merge — Total: 4 atomic commits
+#### WF5: PR loop to gated merge — Total: 3 atomic commits (was 4 — the Review Gate guard re-homed to Project Playbook Setup's own `Playbook.review_gate_rule` invariant while writing this feature's own spec, since that's the entity the field actually lives on; not re-built here, just relied upon)
 
 | Step | Capability | Gap | Scope | Commits | Notes |
 |------|-----------|-----|-------|---------|-------|
 | Branch/PR open, link to Issue | C4 native Linear↔GitHub | **none** | automation | 0 | pure configuration, zero Cadenza code |
-| Review Gate guard (`agent_reviewer_capability_enabled` invariant) | none (new) | small | app | 1 | the domain-level deadlock guard added in Phase 1; GitHub's own enforcement is external, score 0 |
+| Review Gate guard (`agent_reviewer_capability_enabled` invariant) | **built in Project Playbook Setup, not here** | — | — | 0 (moved) | the domain-level deadlock guard lives on `Playbook`, owned by a sibling spec — this workflow only relies on it holding, same as it relies on GitHub branch protection externally |
 | Auto-close Issue on merge | C4 native | none | automation | 0 | |
-| Mirror tracker_status/pr_url/closed_at, idempotent webhooks, `PRClosedWithoutMerge` | C3 webhooks | medium | app | 3 | |
+| Mirror tracker_status/pr_url/closed_at, forward-only PR state machine, `PRClosedWithoutMerge`/`IssueAbandoned`, non-delivery reconciliation | C3 webhooks | medium | app | 3 | **redesigned while writing this feature's own spec:** the original "timestamp last-write-wins" idempotency approach asserted an unconfirmed Linear payload field; replaced with a per-PR forward-only state machine needing no cross-system timestamp. Also added a reconciliation sweep for total webhook non-delivery, a failure mode the original edge-case list never covered |
 
 > **WF5 is the cheapest MVP workflow by a wide margin** — exactly what's expected when a workflow
 > is mostly native integration (C4) rather than new domain logic. A healthy sign the capability
@@ -2400,6 +2400,72 @@ placeholder-substitution contract); and an unaddressed race between editing a Pl
 sitting `rejected` mid-completion (resolved: re-evaluation always reads the Playbook's current
 state, not a draft-time snapshot).
 
+### 2026-12-06 — F4 spec written; a cross-system timestamp assumption replaced before it shipped
+
+Wrote the PR Loop to Gated Merge feature spec — the cheapest in the whole App Spec, and the first
+with no Open Questions gate at all (a single story, nothing to bundle-test for scope cohesion, and
+its one named unknown — webhook idempotency — was an engineering question, not a product decision).
+
+**A real cost correction surfaced immediately, before any review ran:** the brief's own gap-matrix
+line scored a "Review Gate deadlock guard" as this feature's one genuinely new piece of domain
+code — but that guard (rejecting `Playbook.review_gate_rule = ci_plus_agent_reviewer` unless
+`agent_reviewer_capability_enabled = true`) was already built, as `Project Playbook Setup`'s own
+invariant on the entity the field actually lives on, discovered necessary while writing F3. WF5
+re-scored from 4 → **3** atomic commits.
+
+**The mandatory fresh-context review then found a genuine design flaw, not just a documentation
+gap:** the first draft's webhook-idempotency mechanism ("last-write-wins by the event's own
+timestamp") asserted Linear's webhook payload carries a reliable per-PR-event timestamp, without
+ever confirming that — the same kind of unverified vendor claim F1 and F2 each caught and
+re-grounded in their own areas, except this session's tooling couldn't re-fetch Linear's docs live
+either (network access denied throughout this session; see each affected spec's own Risks note).
+Rather than ship on that assumption, the mechanism was redesigned around forward-only per-PR state
+transitions (`none → open → {merged | closed_without_merge}`) — needs nothing from the webhook
+payload but the event type and which PR it names, both unambiguous, so the redesign is strictly
+more robust, not a workaround. The same review also caught: a single Issue-level state field
+couldn't represent two independent PR timelines once a second ("conflicting") PR exists — split
+into two independently-tracked state fields; a referenced `Issue.delegated_at` field that the
+Agent-Ready Issue Creation spec never actually defines — corrected to the three fields that spec
+does define; a complete-non-delivery failure mode (not just reordering) with no mitigation — added
+a reconciliation sweep; and an unnamed trigger for F6 to notice a re-queued Issue — added an
+explicit `IssueAbandoned` event. Second-PR conflict detection was also split into its own Phase 2,
+since — unlike the Review Gate guard question — it genuinely passes the "would it function without
+the others?" test the core mirroring/re-queue loop doesn't.
+
+### 2026-12-06 — F5 spec written; a non-existent-spec attribution and an unbuildable precondition scan fixed at review
+
+Wrote the Seed & Demo Data feature spec — no Open Questions gate (US-0.1/US-0.2 trivially pass the
+bundling test; every other named unknown was already resolved by the App Spec itself). Before any
+review ran, this spec itself identified that US-0.2's success criteria reference an
+`OutboundMessage` entity whose table doesn't exist until F7 ships, and deferred that row explicitly
+rather than inventing a schema for an entity this feature doesn't own — consistent with the brief's
+own stated non-goal.
+
+The mandatory fresh-context review then found one **critical** issue: the first draft's "delegated"
+Issue example cited `Issue.assignee_type`/`assignee_id`/`delegation_blocked_reason` as "F3/F4's"
+fields, but Agent-Ready Issue Creation explicitly leaves them unwritten for F6 (Capacity-Aware
+Auto-Delegation) to populate — and F6 is still only a brief, with no spec or built logic yet. Fixed
+by stating explicitly that this feature already bypasses every other feature's service layer by
+design (it writes valid end-states directly, never replaying `MeetingCaptured`/`ItemApproved`/
+`IssueReady`), so seeding this field combination needs no F6 spec to exist — it only needs to keep
+satisfying the data layer's own invariants, which the fix now states and the seeded row now
+satisfies (`Project.coding_agent_provisioned = true`; `IssueBrief.dor_status = ready`).
+
+One **high** finding: the original precondition check ("scan every row for a 'Demo' marker") is
+unbuildable as stated — most seeded entities (`Transcript`, `Segment`, `ExtractionRun`,
+`SpeakerMapping`, `RecordingConsent`, `IssueBrief`, `Issue`) have no name field to carry a marker,
+and in MVP none of them is created independently of a `Project` anyway. Fixed by scoping the scan to
+`Project`/`Client` only — the two entities an owner can actually name through the real product —
+with everything else trusted transitively via its FK chain to a marked Project. Also fixed at the
+same review: the Architecture diagram and dataset table only ever showed Issue examples with no
+real `delegation_blocked_reason` set, missing the one state the Needs-Your-Call Queue actually cares
+about (added a third, genuinely-blocked example); an under-specified `client_question` row left
+`client_contact_id` resolution ambiguous (made explicit); an unstated `review_gate_rule` value on
+the demo Playbook (set to `human_approval`, the only legal value while
+`agent_reviewer_capability_enabled` defaults `false`); and an Implementation Plan step that bundled
+two different query shapes — a trivial Workspace-existence probe and a Project/Client marker scan —
+into one test (split into two separately-testable steps, 1a/1b).
+
 | Feature | Spec status |
 |---|---|
 | F1a — Meeting Capture & Consent (US-1.1–1.3) | written: `.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md` |
@@ -2408,7 +2474,7 @@ state, not a draft-time snapshot).
 | F2 — Extraction & Approval Queue (US-2.1–2.5) | written: `.ai/specs/2026-12-06-cadenza-extraction-approval-queue.md` |
 | F3a — Project Playbook Setup (new, split out of F3 at review — prerequisite, not sequenced after F1/F2) | written: `.ai/specs/2026-12-06-cadenza-project-playbook-setup.md` |
 | F3b — Agent-Ready Issue Creation (US-3.1–3.2) | written: `.ai/specs/2026-12-06-cadenza-agent-ready-issue-creation.md` |
-| F4 | next |
-| F5 | waiting |
-| F6 | waiting |
+| F4 — PR Loop to Gated Merge (US-5.1) | written: `.ai/specs/2026-12-06-cadenza-pr-loop-gated-merge.md` |
+| F5 — Seed & Demo Data (US-0.1/0.2) | written: `.ai/specs/2026-12-06-cadenza-seed-demo-data.md` |
+| F6 | next |
 | F7 | waiting |
