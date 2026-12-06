@@ -9,11 +9,13 @@
 > priority correction, 5 open spike candidates logged) — see
 > `.ai/specs/app-spec-notes/challenger-phase0.md`, `challenger-phase1.md`,
 > `architect-checkpoint1.md`, `challenger-phase2.md`, `architect-checkpoint2.md`,
-> `challenger-phase4.md`. All Open Questions Q1–Q15 resolved; Q-NB7–Q-NB15 logged non-blocking
-> (pre-implementation spike candidates, not scope gaps — Q-NB13 items 1–3 since resolved by
-> direct research, see below). MVP total: ≈ 65 atomic commits across 3 rollout phases (re-scored
-> from 68 during Feature 1's spec — see Changelog), decomposed into 7 feature briefs —
-> `om-spec-writing` is invoked per feature, in rollout order, starting with Feature 1.
+> `challenger-phase4.md`. All Open Questions Q1–Q15 resolved; Q-NB10 and Q-NB13 (all 4 items)
+> since resolved during feature-spec writing, see Changelog; remaining Q-NB7/8/9/11/12/14/15 logged
+> non-blocking (pre-implementation spike candidates and PM judgment calls, not scope gaps). MVP
+> total: ≈ 65 atomic commits across 3 rollout phases (re-scored from 68 during Feature 1's spec —
+> see Changelog), decomposed into 7 feature briefs. **All 7 features now have written specs**
+> (9 documents, counting the F1/F3 splits) — `om-spec-writing` has been invoked for each, in
+> rollout order; see the Changelog's per-feature status table for the full list.
 > **Product:** Cadenza · **Domain:** getcadenza.dev · **Repo / packages / Docker images:** `cadenza-pm`
 > **License:** Apache 2.0 (open core) · **Date:** 2026-12-06
 >
@@ -231,6 +233,8 @@ issue format other tools can adopt.
 | meeting_unassigned_grace_minutes | integer | no | yes | default 10 — how long past `scheduled_start` an unassigned Meeting is still joinable if assigned late, before WF1 gives up (challenger finding #3) |
 | retention_days_transcripts | integer | no | yes | default 90 (Q-NB5) |
 | retention_days_recordings | integer | no | yes | default 0 — raw audio discarded once Transcript is `ready` (data minimization) |
+| gmail_bounce_watch_history_id | text | no | no | **added by Client Communications Loop (F7):** last processed Gmail `historyId` for the bounce-detection pipeline; `null` until this Workspace's first `direct_send` |
+| gmail_bounce_watch_expires_at | datetime | no | no | **added by Client Communications Loop (F7):** Gmail's own `users.watch` expiration (≤ 7 days out); a daily job renews it before this lapses. **v2 constraint, not built around (F7's own review, Low):** one `historyId`/`expires_at` pair per Workspace assumes one Gmail mailbox per Workspace, true for MVP's single-owner scope (Q5) — a future multi-Member Workspace with per-Member mailboxes would need this re-scoped to `Member`, same category of forward-looking gap as Q-NB7 |
 | created_at | datetime | no | yes (system) | |
 
 **Member**
@@ -426,7 +430,7 @@ issue format other tools can adopt.
 | tracker_status | text | no | yes (system) | mirrors Linear's workflow state via webhook |
 | assignee_type | select(member, coding_agent) | no | no | null while `delegation_blocked_reason ≠ none`; `coding_agent` is only legal when the Issue's `Project.coding_agent_provisioned = true` (invariant) |
 | assignee_id | text | no | conditional | required once `assignee_type` is set |
-| delegation_blocked_reason | select(none, over_capacity, dor_not_ready, owner_unresolved, agent_not_provisioned, pending_manual_review) | no | yes (system) | **moved here from `CapacityPlan`** (challenger finding #1) — per-Issue, so two Issues blocked for different reasons in the same period are both representable. `dor_not_ready`/`owner_unresolved` cover a Member or the Playbook changing *after* approval, invalidating a previously-resolved owner or DoR state before delegation actually runs — not dead values. `agent_not_provisioned` renamed from `repo_not_provisioned` (it tracked `Project.coding_agent_provisioned`, not repo access — the old name conflated two different "repo" concepts, see `brief_repo_context_enabled`). `pending_manual_review` = the Issue is client-facing (never auto-delegated) and is sitting in the Member's "needs your call" queue — see the **Needs-Your-Call Queue** glossary entry added in §1.3 |
+| delegation_blocked_reason | select(none, over_capacity, dor_not_ready, owner_unresolved, agent_not_provisioned, pending_manual_review, delegation_write_failed) | no | yes (system) | **moved here from `CapacityPlan`** (challenger finding #1) — per-Issue, so two Issues blocked for different reasons in the same period are both representable. `dor_not_ready`/`owner_unresolved` cover a Member or the Playbook changing *after* approval, invalidating a previously-resolved owner or DoR state before delegation actually runs — not dead values. `agent_not_provisioned` renamed from `repo_not_provisioned` (it tracked `Project.coding_agent_provisioned`, not repo access — the old name conflated two different "repo" concepts, see `brief_repo_context_enabled`). `pending_manual_review` = the Issue is client-facing (never auto-delegated) and is sitting in the Member's "needs your call" queue — see the **Needs-Your-Call Queue** glossary entry added in §1.3. `delegation_write_failed` **added by Capacity-Aware Auto-Delegation (F6), at its own review**: the one transient value — the gate passed but the Linear assignment mutation itself errored (timeout/rate-limit/auth), surfaced in Needs Your Call with a manual retry, never conflated with the gate's own block reasons |
 | estimate_hours | float | no | no | mirrored from Linear's estimate field via webhook when the Member sets one there; used by `CapacityPlan.committed_hours` — falls back to `Workspace.default_unestimated_issue_hours` when unset |
 | delegated_at | datetime | no | no | |
 | pr_url | text | no | no | set once Linear↔GitHub links a PR (`PROpened` event) |
@@ -476,10 +480,11 @@ could hold both). Moved to `Issue` below instead.
 | recipient_contact_ids | relation→ClientContact | yes | yes, min 1 | **invariant:** every recipient must have `provisional = false` (i.e. a real e-mail) — WF6 edge case 5; creation is rejected otherwise, not silently skipped |
 | subject / body_md | text | no | yes | |
 | source_item_ids | relation→ExtractedItem | yes | yes, min 1 | traceability — what this message summarizes |
-| status | select(pending_approval, approved_drafted, approved_sent, rejected) | no | yes (system) | **always** gated — channel never bypasses approval (X4) |
+| status | select(pending_approval, approved_drafted, approved_sent, approved_delivery_failed, rejected) | no | yes (system) | **always** gated — channel never bypasses approval (X4). `approved_delivery_failed` **added by Client Communications Loop (F7), resolving Q-NB10**: the `drafts.create`/`messages.send` call itself failing (OAuth expired, quota, outage) has no other value to land in — `approved_sent` literally means sent, so it can't double as a failure state |
 | approved_by | relation→Member | no | conditional | |
 | sent_at | datetime | no | no | |
-| delivery_status | select(n_a, sent, bounced, failed) | no | yes (system) | `n_a` for `channel = gmail_draft` (the Member's own mailbox is the delivery proof); for `channel = direct_send`, mirrors C8's send response/bounce signal — WF6 edge case 2: a direct-sent message must never look "delivered" when it bounced |
+| delivery_status | select(n_a, sent, bounced, failed) | no | yes (system) | `n_a` for `channel = gmail_draft` (the Member's own mailbox is the delivery proof); for `channel = direct_send`, mirrors C8's send response/bounce signal — WF6 edge case 2: a direct-sent message must never look "delivered" when it bounced. **`failed` kept for schema compatibility but unused by F7** — superseded by `status = approved_delivery_failed` above, which covers the same case more precisely (at the point of failure, no "delivery" happened to have a status) |
+| channel_message_id | text | no | no | **added by Client Communications Loop (F7), at its own review:** Gmail's own assigned id for a successfully sent/drafted e-mail, captured from the `messages.send`/`drafts.create` response. Backs both the send-idempotency guard (detecting an already-succeeded send before any retry) and the bounce-detection pipeline's DSN correlation — neither had anything to anchor to before this field existed. `null` until a successful send/draft |
 
 **Commitment** (v2 — modeled now, not built in MVP)
 | Field | Type | Multi | Required | Notes |
@@ -538,7 +543,7 @@ could hold both). Moved to `Issue` below instead.
 | `PRClosedWithoutMerge` | GitHub reports a linked PR closed without merging (abandoned/superseded) | Re-queues the Issue for WF4 re-delegation (clearing `delegation_blocked_reason`) and frees the agent's `CapacityPlan` slot, same as `PRMerged` — **added during WF5 drafting**: without this, an abandoned PR leaves its Issue in permanent, unnoticed limbo |
 | `ClientQuestionAnswered` | A Member manually sets `answer_status = answered` | K4 computation; marks the `Commitment` fulfilled (v2) |
 | `ClientQuestionReopened` | A Member manually reverts `answer_status` back to `unanswered` (correcting a mistake, US-6.2) | Clears `answered_at`; **added at the Phase 2 challenger gate (CRITICAL #1):** without this, K4 (which must be computed live from current `answer_status`/`answered_at`, never from an append-only answered-count) and the v2 `Commitment.fulfilled` flag would stay stale after a correction. In MVP only K4 is actually live; `Commitment` isn't built yet so there is nothing to un-fulfill today — this is recorded so v2's WF7 implementation starts from a correct event, not a gap discovered later |
-| `OutboundMessageSent` | `OutboundMessage.status` becomes `approved_sent` (either channel) | Starts the K4 SLA clock (`sent_at`) |
+| `OutboundMessageSent` | `OutboundMessage.status` becomes `approved_sent` | Starts the K4 SLA clock (`sent_at`). **Corrected while writing Client Communications Loop (F7):** the "(either channel)" parenthetical was stale — only `channel = direct_send` ever reaches `approved_sent`; `gmail_draft` reaches the distinct `approved_drafted` instead, since Cadenza never confirms the Member's own send |
 
 `progress_report` `OutboundMessage`s have no triggering event in MVP — they are manually
 initiated on demand by a Member (owner). A scheduled/periodic digest is v2.
@@ -2121,10 +2126,9 @@ _None._ Q15 confirmed below.
 | Q-NB7 | `ActionItem.is_client_facing` is reused by WF4 as the auto-delegation gate on top of its original Phase-0 role as the auto-approval gate — same field, two different safety concerns (disclosure vs. unsupervised execution). Fine for MVP's single-user scope; worth a dedicated field if the two ever need to diverge (e.g. an internal-but-security-sensitive item) | WF4, ActionItem (raised by the Phase-1 challenger gate) | Requester + Architect | open, revisit only if divergence is ever needed |
 | Q-NB8 | Can US-2.3 (merge-into-existing) be performed on an item still sitting in the Unowned Queue (owner/speaker unresolved)? US-2.2 explicitly blocks *approve* on an unresolved item but says nothing about *merge* — an unresolved item could vanish into `merged_into_existing` without ever being identified, quietly defeating the Unowned Queue's purpose | US-2.2, US-2.3 (raised by the Phase 2 challenger gate, WARNING #4) | Requester | open — recommend blocking merge the same as approve, pending confirmation |
 | Q-NB9 | Is reassigning an already-`assigned` Meeting to a different Project supported once extraction has started? `ExtractedItem.project_id` is denormalized — a reassignment after extraction would leave already-created items pointing at a stale Project | US-1.2, §1.4 `ExtractedItem.project_id` (raised by the Phase 2 challenger gate, WARNING #5) | Requester | open — MVP default assumption is reassignment is unsupported once a Meeting is `captured`, pending confirmation |
-| Q-NB10 | US-6.1's `direct_send` only models failure after Gmail accepts the send (bounce via `delivery_status`) — what happens when the send API call itself fails (expired OAuth token, quota, outage)? | US-6.1, §1.4 `OutboundMessage` (raised by the Phase 2 challenger gate, WARNING #6) | Requester | open — recommend the same `delivery_status = failed` value already in the schema covers this, with a distinct error message; needs confirmation it's not conflated with a bounce in the UI |
 | Q-NB11 | Two different Ready Issues becoming eligible for auto-delegation near-simultaneously could both read a stale `open_delegated_issue_count` and both pass the capacity gate (a TOCTOU race distinct from the US-4.1/US-4.2 double-delegation race already mitigated) | US-4.1, §1.4 `CapacityPlan` (raised by the Phase 2 challenger gate, WARNING #8) | Requester + Architect | open — low-probability at MVP's single-agent-slot scale; recommend a DB-level atomic increment if it ever surfaces in practice, not pre-built speculatively |
 | Q-NB12 | Can a participant revoke consent mid-meeting after initial silence (implied consent) or an earlier explicit grant? US-1.3 only models the initial announcement and a late joiner, not a later objection | US-1.3, §1.4 `Meeting.consent_outcome` (raised by the Phase 2 challenger gate, WARNING #10) | Requester | open — legal/product nuance beyond pure modeling; recommend treating any later explicit objection the same as an initial refusal (stop + discard) until told otherwise |
-| Q-NB13 | **Consolidated `docs-only` grounding risks — 3 of 4 now resolved.** (1) Can Vexa's join-announcement wording be configured? **RESOLVED, confirmed no such mechanism exists.** Two rounds of research against Vexa's actual API docs (`docs.vexa.ai/bot-overview`, `/api/bots`, `/concepts`, `/how-to/send-a-bot`, `/user_api_guide`, the GitHub README, and `/security-compliance`) while writing the Meeting Capture & Consent feature spec found: chat-send is explicitly "**Not implemented** — no bot-command (send) backend in the 0.12 core"; the TTS `speak` endpoint "return[s] `404`" in the open-core stack; no participant-join/leave or chat-message event stream exists for Google Meet (chat-as-transcript exists only for Jitsi); and the security/compliance page never mentions consent, disclosure, or GDPR at all. §0/§3/§4/§1.4/§5 US-1.3 redesigned around this: the Member discloses recording verbally themselves (prompted by a Cadenza reminder), the bot's only passive notice is its `bot_name` display label. (2) Does Vexa expose a per-participant refusal signal? **RESOLVED, same evidence — no.** Refusal is now the Member's own manual "discard this meeting" action, not an automated detection; `RecordingConsent` was redesigned from a per-participant log to one Member-reported row per Meeting. (3) Is Vexa's capture bot-join-only? **RESOLVED, confirmed bot-join-only** — moot anyway since the manual-upload fallback is text-only. (4) Does Gmail expose any delivery/bounce signal beyond watching the mailbox for a DSN (WF6/US-6.1, C8)? **Still open**, not yet researched | §0 (C1), §3 WF1, §4 WF1 gap rows, §1.4 `RecordingConsent`/`Meeting.consent_outcome`, §5 US-1.3 — all amended; §4 WF6 (item 4, untouched) | Requester/Architect for item 4 only | open (1 of 4) — items 1–3 closed by direct documentation research, not a generic claim; the WF1 net effect was a **−3 commit** re-score (16→13), not a cost increase, since the redesign replaced an unbuildable automated mechanism with a cheaper Member-mediated one |
+| Q-NB13 | **Consolidated `docs-only` grounding risks — 4 of 4 now resolved.** (1) Can Vexa's join-announcement wording be configured? **RESOLVED, confirmed no such mechanism exists.** Two rounds of research against Vexa's actual API docs (`docs.vexa.ai/bot-overview`, `/api/bots`, `/concepts`, `/how-to/send-a-bot`, `/user_api_guide`, the GitHub README, and `/security-compliance`) while writing the Meeting Capture & Consent feature spec found: chat-send is explicitly "**Not implemented** — no bot-command (send) backend in the 0.12 core"; the TTS `speak` endpoint "return[s] `404`" in the open-core stack; no participant-join/leave or chat-message event stream exists for Google Meet (chat-as-transcript exists only for Jitsi); and the security/compliance page never mentions consent, disclosure, or GDPR at all. §0/§3/§4/§1.4/§5 US-1.3 redesigned around this: the Member discloses recording verbally themselves (prompted by a Cadenza reminder), the bot's only passive notice is its `bot_name` display label. (2) Does Vexa expose a per-participant refusal signal? **RESOLVED, same evidence — no.** Refusal is now the Member's own manual "discard this meeting" action, not an automated detection; `RecordingConsent` was redesigned from a per-participant log to one Member-reported row per Meeting. (3) Is Vexa's capture bot-join-only? **RESOLVED, confirmed bot-join-only** — moot anyway since the manual-upload fallback is text-only. (4) Does Gmail expose any delivery/bounce signal beyond watching the mailbox for a DSN (WF6/US-6.1, C8)? **RESOLVED while writing Client Communications Loop (F7).** Confirmed directly against Google's own Gmail API docs (`developers.google.com/gmail/api/guides/push`, `/gmail/api/v1/reference/users/watch`): no per-message bounce webhook exists; the real mechanism is `users.watch` (mailbox-level Pub/Sub notification on any change, not per-message) + `users.history.list` (fetch the actual delta) + parsing an inbound Delivery Status Notification from `mailer-daemon@*` for the `X-Failed-Recipients` header — `watch` itself expires within 7 days and needs daily renewal (confirmed, and a missed renewal fails silently). F7's Architecture section designs around this exactly, including the renewal job and the DSN-correlation/false-positive edge case (an unrelated personal bounce landing in the same inbox) | §0 (C1), §3 WF1, §4 WF1 gap rows, §1.4 `RecordingConsent`/`Meeting.consent_outcome`, §5 US-1.3 — all amended; §1.4 `Workspace` (two new fields), F7 spec — item 4 | — | **closed, all 4 of 4** — items 1–3 closed by direct Vexa documentation research, item 4 by direct Gmail API documentation research; the WF1 net effect was a **−3 commit** re-score (16→13), not a cost increase |
 | Q-NB15 | **Phase 2/Phase 3 rollout order is a PM judgment call, not a derived fact (raised at the Phase 4 challenger gate):** §7 ships WF4 (internal auto-delegation) before WF6 (client loop) on cost/risk grounds (6 vs. 13 commits, no client-facing blast radius) even though WF6 arguably serves the paying segment's client-trust argument more directly. Confirm the order, or swap Phase 2 and Phase 3 | §7 Phase 2/Phase 3 "Why this order" | Requester | open — not blocking Phase 5 handoff; affects which feature briefs `om-spec-writing` receives first, not the MVP's content |
 | Q-NB14 | **Architect checkpoint #2 spike candidates (not confirmed, not blocking):** (1) could Linear's native Triage inbox absorb the Action-Item slice of the Approval Queue UI, shrinking §4 WF2's largest UI line item (US-2.1–2.3); (2) could the Needs-Your-Call Queue's "blocked + why" half be a Linear label/filtered view instead of a dedicated page (US-4.2); (3) does Vexa/Attendee already correlate diarized speakers to calendar participant e-mails, shrinking Speaker Mapping (WF2); (4) does Cyrus's own Linear-Agent-SDK polling loop already self-throttle, making WF4's persisted concurrency count-check (US-4.1) redundant beyond a `daily_review_capacity` gate | §4 WF2/WF4 rows, §6 ladder walk (raised by architect checkpoint #2) | Architect, pre-Phase-4 spike | open — same category as Q-NB13 (vendor-capability claims, not domain decisions); none confirmed, none blocking; full reasoning in `.ai/specs/app-spec-notes/architect-checkpoint2.md` |
 
@@ -2147,6 +2151,7 @@ _None._ Q15 confirmed below.
 | Q13 | Repo read access is opt-in per Project | §1.4 Project.brief_repo_context_enabled |
 | Q14 | Client e-mail: Gmail draft by default, **plus a direct-send option from Cadenza itself** | §0 C8, §1.4 OutboundMessage.channel |
 | Q15 | Silence (no explicit grant or refusal) = implied consent, given the bot's clear visible + spoken notice at join | §1.4 `Workspace.consent_silence_policy` default `implied_consent`, `Meeting.consent_outcome` |
+| Q-NB10 | A send-API-call failure (OAuth expired, quota, outage) is distinct from a bounce — the original recommendation ("`delivery_status = failed` covers it") didn't survive contact with the full state machine once examined while writing F7: a new `OutboundMessage.status` value, `approved_delivery_failed`, covers it instead (for either channel's delivery action, not just `direct_send`) | §1.4 `OutboundMessage.status`, Client Communications Loop (F7) Data Model |
 
 #### Checklist
 - [x] Every question has options, impact, owner, status
@@ -2236,8 +2241,10 @@ total revised 64 → **≈68 atomic commits** (WF1 +2, WF2 +2).
 Phase 5 (confirm + hand off): **done.** The requester confirmed the App Spec on 2026-12-06
 ("Działaj sam" — proceed independently rather than reviewing the full document first). Decomposed
 into 7 feature briefs in §7 rollout order (full table in the Changelog below), each written to
-`.ai/specs/briefs/`. `om-spec-writing` is invoked one feature at a time, starting with Feature 1
-(Meeting Capture & Consent) — see the Changelog for status per feature as specs land.
+`.ai/specs/briefs/`. `om-spec-writing` was invoked one feature at a time, in rollout order —
+**all 7 are now written** (9 documents, counting the F1/F3 splits), each independently reviewed by
+a fresh-context subagent per the skill's mandatory gate; see the Changelog for the per-feature
+findings and the final status table.
 
 ---
 
@@ -2466,15 +2473,136 @@ the demo Playbook (set to `human_approval`, the only legal value while
 two different query shapes — a trivial Workspace-existence probe and a Project/Client marker scan —
 into one test (split into two separately-testable steps, 1a/1b).
 
+### 2026-12-06 — F6 spec written; abandoned-Issue re-delegation and a manual-override invariant gap fixed at review
+
+Wrote the Capacity-Aware Auto-Delegation feature spec — no Open Questions gate (US-4.1/US-4.2
+trivially pass the bundling test; splitting them would leave one half non-functional alone). Before
+any review ran, this spec itself found a scope gap no earlier spec covered: the gate's own two
+settings inputs (`Project.coding_agent_parallel_limit`/`coding_agent_provisioned`,
+`Member.daily_review_capacity`) had no editing UI anywhere written so far — unlike F3's Playbook-CRUD
+gap, this one has exactly one consumer (this feature), so it's built here inline rather than split
+out.
+
+The mandatory fresh-context review found **two critical** issues:
+
+1. **Abandoned-Issue re-delegation was architecturally broken.** PR Loop to Gated Merge's
+   `PRClosedWithoutMerge` reaction resets an abandoned Issue's `assignee_type`/`assignee_id`/
+   `delegation_blocked_reason` to `none`/`null`/`none` — but never touches `delegated_at` (a field
+   only this spec writes, so that spec was never responsible for it). The abandoned Issue then
+   carried a stale `delegated_at` forward, which this spec's own "set at most once" idempotency guard
+   would have read as already-delegated, permanently blocking that Issue from ever being
+   re-delegated after its first abandonment — and separately, `sweepProject` (scoped to
+   `over_capacity`-blocked Issues) never includes the abandoned Issue at all, since it's reset to
+   `none`, not `over_capacity`, so nothing ever re-evaluated it. Fixed by having this spec's own
+   `IssueAbandoned` reaction reset `delegated_at = null` on the named Issue (an ownership correction,
+   not a duplicate of PR Loop's reaction) and directly call `evaluate` on it, in addition to
+   `sweepProject` for the rest of the Project. `delegated_at`'s idempotency guard is now explicitly
+   scoped "per delegation episode."
+2. **The manual override path silently bypassed two-thirds of the delegation invariant.**
+   `ResolveDelegation`'s `delegate_to_agent` action re-checked only `coding_agent_provisioned`,
+   skipping the DoR-ready and owner-resolved legs that `evaluate` itself re-validates defensively —
+   an owner could click "delegate to agent" on an Issue sitting in Needs Your Call for
+   `dor_not_ready` or `owner_unresolved` and hand the coding agent a brief the system itself knows is
+   incomplete. Fixed: `delegate_to_agent` now re-runs all three invariant legs, overriding only the
+   capacity gate (the one leg a manual override is actually for).
+
+**Three high findings, also fixed:** the TOCTOU-race risk note claimed the two-Issues-race was
+"self-correcting" — it isn't (nothing ever re-examines an Issue once `delegation_blocked_reason =
+none`, so at `agent_slot_limit = 1` this is sustained over-delegation, not a blip); rewrote Risks to
+state that honestly rather than build new mitigation for it. The one external write this spec makes
+(`TrackerAdapter.assignIssue`) had no failure handling at all; added `delegation_blocked_reason =
+delegation_write_failed` (new enum value, App Spec amended above) with a manual retry, and the
+write-ordering rule (Linear mutation before any local write, same transaction) that makes retrying
+always safe without needing an idempotency key. `assign_member` had no guard against a concurrent
+auto-delegation landing first; added the same `delegated_at` pre-write check the auto-path already
+had.
+
+**Two medium findings fixed:** `UpdateCapacitySettings`'s single combined endpoint left "both IDs,"
+"neither ID," and mismatched field/ID combinations unspecified — split into
+`UpdateProjectCapacity`/`UpdateMemberCapacity`. No atomicity contract existed between the
+`CapacityPlan` audit row and the `Issue` fields a single evaluation writes — now one DB transaction,
+removing the ambiguity rather than designing a recovery rule for it.
+
+Scope-cohesion judgment calls the review was asked to check — bundling US-4.1/US-4.2, and building
+the settings UI here rather than splitting it out — both held up against the written sibling specs.
+
+### 2026-12-06 — F7 spec written; two Gmail vendor-capability questions resolved by live research, two state-machine gaps fixed at review
+
+Wrote the Client Communications Loop feature spec — no Open Questions gate (US-6.1–6.4 share one
+`OutboundMessage` aggregate, one approval gate, one channel mechanism; splitting any story out
+would leave it non-functional alone). Unlike every prior feature's Risks section, this session had
+live web access: researched Gmail's actual API docs directly rather than carrying the two named
+`docs-only` unknowns forward. **Q-NB13 #4** (does Gmail expose any delivery/bounce signal beyond
+"watching the mailbox") resolved: no per-message webhook exists; the real mechanism is
+`users.watch` (mailbox-level Pub/Sub notification) + `users.history.list` (fetch the delta) +
+parsing an inbound Delivery Status Notification — confirmed against Google's own
+`developers.google.com/gmail/api/guides/push` and `users.watch` reference docs, not a generic
+claim. **Q-NB10** (does a send-API-call failure get conflated with a bounce) resolved for real,
+not by confirming the brief's own guess: `delivery_status = failed` turned out not to work once
+checked against the full state machine (it's only meaningful once a message reaches a channel's
+terminal status), so a new `OutboundMessage.status` value, `approved_delivery_failed`, was added
+instead (App Spec amended, §1.4).
+
+The mandatory fresh-context review found **two critical** issues in the grounded design itself —
+confirming that resolving a vendor question correctly doesn't guarantee the design built on top of
+it is complete:
+
+1. **No idempotency guard on `direct_send` retries — a real double-send risk.** If a send's
+   outcome was ambiguous (client-side timeout, a crash between Gmail accepting the send and the
+   local write committing), clicking "retry delivery" would call `messages.send` a second time with
+   identical content — Gmail has nothing to deduplicate against, so the client would receive two
+   copies of the same e-mail. Fixed the same way Agent-Ready Issue Creation closed the identical
+   class of bug for `createIssue`: every `direct_send` embeds a stable `X-Cadenza-Outbound-Id`
+   marker, and `EmailAdapter` always searches `SENT` for that marker before ever calling
+   `sendMessage` — a prior success is detected and adopted, never resent. This also required a new
+   persisted field, `OutboundMessage.channel_message_id` (App Spec amended), which the
+   bounce-correlation design needed anyway (see finding 2).
+2. **The Risks section overclaimed owner-visibility and downplayed the actual exposure.** The
+   original draft said a message stuck at `delivery_status = sent` because the watch-renewal
+   pipeline silently broke was "not an incorrect status" — it is, per WF6 edge case 2's own
+   invariant, if the message genuinely bounced. It also claimed the existing Integrations
+   OAuth-status display already covered this failure mode, which it doesn't (OAuth validity and
+   the renewal job actually running are independent). Fixed: the risk is now named honestly, and
+   `Workspace.gmail_bounce_watch_expires_at` (already persisted) is surfaced on the Integrations
+   page as the one real signal — no new field, no new job, just not hiding a value already there.
+
+**Four high findings, also fixed:** nothing persisted Gmail's own sent-message id, so the
+correlation design's own preferred strategy (Message-ID threading) was structurally unbuildable as
+scoped — fixed by the same `channel_message_id` field above. Architecture referenced a
+per-Project `direct_send` "enablement" this spec never actually builds (only a per-message channel
+choice exists) — the trigger condition for watch registration was corrected to match what's
+actually built, and the per-Project default was named as a deferred, cheap v2 convenience rather
+than silently assumed. A fixed 24 h correlation window would have discarded a genuinely late (but
+real) bounce DSN identically to unrelated mailbox noise — redesigned to match on `sent_at ≤ DSN
+date` with no expiry, so a `sent` message stays eligible for correlation indefinitely rather than
+falsely timing out. No ordering was stated between watch registration and the very first
+`direct_send` — fixed by making registration a synchronous precondition of the send itself.
+
+**Two medium findings fixed:** nothing prevented the same `client_question` from being batched
+into two separate `OutboundMessage`s (a double-click, two open tabs) — `CreateOutboundMessage` now
+rejects a selection already pending elsewhere. The `LlmAdapter.draftSummary`/`draftProgressReport`
+contracts were one-line signatures, well short of the rigor Extraction & Approval Queue's own
+`LlmAdapter.extract` contract set — both given explicit typed request/response schemas.
+
+**Scope-cohesion judgment, surfaced rather than decided:** the reviewer flagged the Gmail
+bounce-detection pipeline as a plausible standalone spec (it has no dependency on which
+`OutboundMessage` kind triggered a `direct_send`, and the base feature is explicitly designed to
+keep working with it absent). Left bundled, closer to F6's inline settings-UI addition than to F1's
+genuinely-independent-entry-point split — noted in F7's own Risks for the requester rather than
+silently decided either way.
+
 | Feature | Spec status |
 |---|---|
 | F1a — Meeting Capture & Consent (US-1.1–1.3) | written: `.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md` |
 | F1b — Manual Transcript Upload (US-1.4) | written: `.ai/specs/2026-12-06-cadenza-manual-transcript-upload.md` |
-| F1c — Transcript & Recording Retention Sweep (US-1.5) | written: `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md` |
+| F1c — Transcript & Retention Sweep (US-1.5) | written: `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md` |
 | F2 — Extraction & Approval Queue (US-2.1–2.5) | written: `.ai/specs/2026-12-06-cadenza-extraction-approval-queue.md` |
 | F3a — Project Playbook Setup (new, split out of F3 at review — prerequisite, not sequenced after F1/F2) | written: `.ai/specs/2026-12-06-cadenza-project-playbook-setup.md` |
 | F3b — Agent-Ready Issue Creation (US-3.1–3.2) | written: `.ai/specs/2026-12-06-cadenza-agent-ready-issue-creation.md` |
 | F4 — PR Loop to Gated Merge (US-5.1) | written: `.ai/specs/2026-12-06-cadenza-pr-loop-gated-merge.md` |
 | F5 — Seed & Demo Data (US-0.1/0.2) | written: `.ai/specs/2026-12-06-cadenza-seed-demo-data.md` |
-| F6 | next |
-| F7 | waiting |
+| F6 — Capacity-Aware Auto-Delegation (US-4.1/4.2) | written: `.ai/specs/2026-12-06-cadenza-capacity-aware-delegation.md` |
+| F7 — Client Communications Loop (US-6.1–6.4) | written: `.ai/specs/2026-12-06-cadenza-client-communications-loop.md` |
+
+**All 7 features (9 documents, counting the F1/F3 splits) are now specced.** This closes the
+`om-spec-writing` decomposition `om-app-spec-writing` handed off after Phase 5 confirmation.
