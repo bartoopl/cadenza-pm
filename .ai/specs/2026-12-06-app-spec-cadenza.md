@@ -2339,14 +2339,76 @@ ship standalone.
 success criteria (US-0.2) need entities from F1–F4 to be meaningful, even though its own cost is
 trivial and it could ship earlier for a thinner demo if sequencing pressure demands it.
 
+### 2026-12-06 — F2 spec written; one load-bearing cross-spec gap found and fixed at review
+
+Wrote the Extraction & Approval Queue feature spec. At the mandatory Open Questions gate, the
+requester kept all five WF2 stories (US-2.1–2.5) as one document (Q1: confirmed) rather than
+splitting off Auto Mode the way F1 split off its two independent stories, and confirmed the Unowned
+Queue should block merge the same way it already blocks approve (Q2, resolving the App Spec's own
+Q-NB8).
+
+A fresh-context review (the same adversarial step that found F1's issues) caught one **critical**
+cross-spec gap: the design assumed Cadenza already holds a persisted Meeting attendee list from the
+Meeting Capture feature, but that spec's `Meeting` entity has no such field — it was never written
+down anywhere. Fixed by having this feature call a new `CalendarAdapter.getAttendees()` method on
+demand instead (one more method on the already-sanctioned C2 extension point), rather than
+reaching back to amend a sibling spec. Also added, at the same review: a concrete `LlmAdapter`
+request/response contract (previously only an informal aside, and the exact contract F7 will need
+to reuse); an explicit distinction between an LLM API error and a structurally malformed/
+unparseable LLM response (previously silently conflated); a `ReopenItem` action (there was no
+correction path at all for a misclick on approve/edit/merge/auto-approve); and a risk note that
+sending transcript content to a third-party LLM provider is its own GDPR-relevant data flow,
+distinct from the already-reviewed internal-logging risk.
+
+One finding was surfaced but deliberately **not** acted on unilaterally: the reviewer disagreed
+with keeping Auto Mode (US-2.5) bundled into this spec rather than split out, on the same
+independence test F1 used. Since the requester had already weighed exactly that trade-off at the
+Q1 gate and chosen to keep it bundled, this is reported back as a flagged disagreement for the
+requester to revisit, not silently overridden — see the feature spec's own follow-up.
+
+This session's web-fetch tooling was denied by the runtime (non-interactive permission mode), so
+unlike F1 (which re-grounded its design against live Vexa docs), two `docs-only` claims in this
+feature's brief (Linear Triage's exact scope; whether Vexa itself correlates speakers to calendar
+identity) could not be freshly verified. The second is moot by design (Cadenza does its own
+Calendar-based speaker matching, never routing through Vexa for that). The first is carried forward
+as a new non-blocking question, **Q-NB16**, in the feature spec itself.
+
+### 2026-12-06 — F3 spec written, split in two at review; a cross-spec prerequisite gap surfaced
+
+Wrote the Agent-Ready Issue Creation feature spec. At the gate, the requester kept US-3.1/US-3.2
+bundled (Q1: a) and chose `workspace_setting` as the only Playbook source for MVP (Q2: a,
+resolving the App Spec's own Q-NB4) — `repo_file` stays modeled for v2, not built now.
+
+The first draft also bundled Playbook CRUD into this spec ("the first feature to need it"). A
+fresh-context review rejected that reasoning: Playbook management has no technical dependency on
+brief-drafting, and is in fact a **precondition** the Meeting Capture & Consent spec already needed
+— its `AssignMeeting` contract has been rejecting assignment on a missing Playbook since Phase 1,
+with nothing anywhere that actually builds one. Split out to a new spec,
+`.ai/specs/2026-12-06-cadenza-project-playbook-setup.md` — not one of the App Spec's original
+seven features, discovered only once a feature spec actually needed to read what it assumed
+existed. Sequenced as a prerequisite alongside F1, not strictly after it, despite being discovered
+while writing F3.
+
+The same review also caught, in what remained of F3's own scope: an idempotency claim
+("check `tracker_issue_id` isn't set before retrying an Issue-sync") that doesn't survive the real
+failure mode — Linear creates the Issue but the success response is lost, leaving the local row
+looking like it never succeeded. Fixed with an actual idempotency-key contract (search-before-
+create, not a local null-check). Also fixed: an invented `RepoSearchAdapter` abstraction where the
+App Spec deliberately treats GitHub code-search as a direct call, no named adapter (re-aligned to
+match); an unspecified Playbook-template-to-Linear-issue-body rendering step (now a concrete
+placeholder-substitution contract); and an unaddressed race between editing a Playbook and a brief
+sitting `rejected` mid-completion (resolved: re-evaluation always reads the Playbook's current
+state, not a draft-time snapshot).
+
 | Feature | Spec status |
 |---|---|
 | F1a — Meeting Capture & Consent (US-1.1–1.3) | written: `.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md` |
 | F1b — Manual Transcript Upload (US-1.4) | written: `.ai/specs/2026-12-06-cadenza-manual-transcript-upload.md` |
 | F1c — Transcript & Recording Retention Sweep (US-1.5) | written: `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md` |
-| F2 | next |
-| F3 | waiting |
-| F4 | waiting |
+| F2 — Extraction & Approval Queue (US-2.1–2.5) | written: `.ai/specs/2026-12-06-cadenza-extraction-approval-queue.md` |
+| F3a — Project Playbook Setup (new, split out of F3 at review — prerequisite, not sequenced after F1/F2) | written: `.ai/specs/2026-12-06-cadenza-project-playbook-setup.md` |
+| F3b — Agent-Ready Issue Creation (US-3.1–3.2) | written: `.ai/specs/2026-12-06-cadenza-agent-ready-issue-creation.md` |
+| F4 | next |
 | F5 | waiting |
 | F6 | waiting |
 | F7 | waiting |
