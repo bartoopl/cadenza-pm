@@ -1,11 +1,19 @@
 # App Spec: Cadenza
 
-> **Status:** DRAFT — Phase 0 and Phase 1 (business context, domain model, identity, WF1–WF7,
-> UI architecture, gap analysis, module architecture, production readiness) both **complete**.
-> Two challenger gates (10 + 5 CRITICAL findings, all fixed inline) and one architect checkpoint
-> (5 gaps re-scored, 1 priority correction) — see `.ai/specs/app-spec-notes/challenger-phase0.md`,
-> `challenger-phase1.md`, `architect-checkpoint1.md`. All Open Questions Q1–Q15 resolved; Q-NB7
-> added (non-blocking). MVP total: ≈ 57 atomic commits. Next: Phase 2 (user stories).
+> **Status:** **CONFIRMED** — Phases 0–5 of the App Spec authoring process are complete; the
+> requester confirmed hand-off on 2026-12-06. Business context, domain model, identity, WF1–WF7,
+> UI architecture, gap analysis, module architecture, production readiness, user stories,
+> cross-story impact matrix, story-to-platform capability-ladder mapping, phasing & role-reversal
+> acceptance criteria all written and challenger-gated. Four challenger gates (10 + 5 + 3 + 2
+> CRITICAL findings, all fixed inline) and two architect checkpoints (5 + 0 gaps re-scored, 1
+> priority correction, 5 open spike candidates logged) — see
+> `.ai/specs/app-spec-notes/challenger-phase0.md`, `challenger-phase1.md`,
+> `architect-checkpoint1.md`, `challenger-phase2.md`, `architect-checkpoint2.md`,
+> `challenger-phase4.md`. All Open Questions Q1–Q15 resolved; Q-NB7–Q-NB15 logged non-blocking
+> (pre-implementation spike candidates, not scope gaps — Q-NB13 items 1–3 since resolved by
+> direct research, see below). MVP total: ≈ 65 atomic commits across 3 rollout phases (re-scored
+> from 68 during Feature 1's spec — see Changelog), decomposed into 7 feature briefs —
+> `om-spec-writing` is invoked per feature, in rollout order, starting with Feature 1.
 > **Product:** Cadenza · **Domain:** getcadenza.dev · **Repo / packages / Docker images:** `cadenza-pm`
 > **License:** Apache 2.0 (open core) · **Date:** 2026-12-06
 >
@@ -216,7 +224,7 @@ issue format other tools can adopt.
 | plan | select(self_host, hosted) | no | yes | |
 | default_language | select(pl, en, auto) | no | yes | drives extraction prompt + client-draft language (Q6) |
 | auto_mode_enabled | boolean | no | yes | default `false`; workspace-level kill switch, overridden per-Project via `Project.auto_mode_enabled` |
-| consent_silence_policy | select(implied_consent, host_only, require_all) | no | yes | default and **confirmed** `implied_consent` (Q15); drives `Meeting.consent_outcome` derivation — kept as a setting, not hard-coded, in case a future Project/jurisdiction needs a stricter policy |
+| consent_silence_policy | select(implied_consent, host_only, require_all) | no | yes | default and **confirmed** `implied_consent` (Q15); drives `Meeting.consent_outcome` derivation — kept as a setting, not hard-coded, in case a future Project/jurisdiction needs a stricter policy. **Note (added while writing the Meeting Capture & Consent feature spec):** `host_only` and `require_all` describe policies, not mechanisms — they stay meaningful only once an actual per-participant response channel exists to evaluate them against (none does today, per `RecordingConsent`'s redesign below); until then, `implied_consent` is the only value MVP can actually operate |
 | default_unestimated_issue_hours | float | no | yes | default 2.0 — fallback used in `CapacityPlan.committed_hours` when `Issue.estimate_hours` is unset |
 | transcript_quality_min_coverage_pct | float | no | yes | default 70.0 — the threshold `Transcript.quality_flag` is computed against (challenger finding #2: this field was missing, referenced by prose with nowhere to live) |
 | agent_reviewer_capability_enabled | boolean | no | yes | default `false` — see `Playbook.review_gate_rule` invariant (challenger finding #4) |
@@ -285,19 +293,19 @@ issue format other tools can adopt.
 | join_url | text | no | no | absent for a non-Meet / phone-dial-in event — such a Meeting is created anyway (so it isn't silently invisible) but can only ever resolve via the manual-upload fallback |
 | bot_status | select(scheduled, joining, in_lobby, recording, not_captured, completed, manual_upload) | no | yes (system) | |
 | not_captured_reason | select(lobby_timeout, policy_rejected, consent_refused_discarded, technical_error, event_cancelled, unassigned_at_start) | no | conditional | required if `bot_status = not_captured`. `unassigned_at_start` added in Phase 1 (WF1 edge case 6 — a true dead end the Phase-1 challenger caught: a Meeting left `unassigned` past its grace window must land here, not nowhere) |
-| consent_outcome | select(proceeding, refused_discarded) | no | yes (system) | **derived**, not stored independently of its inputs: `refused_discarded` if any participant explicitly refuses (Q11). A `silent` response folds into `proceeding` per the confirmed `Workspace.consent_silence_policy = implied_consent` (Q15) — a `silent` participant is treated as consenting, given the bot's clear visible + spoken notice at join |
+| consent_outcome | select(proceeding, refused_discarded) | no | yes (system) | **derived**, not stored independently of its inputs: `refused_discarded` when the Meeting's `RecordingConsent.objection_reported = true` (Q11). Otherwise `proceeding`, per the confirmed `Workspace.consent_silence_policy = implied_consent` (Q15) — no response at all is treated as consenting, given the Member's own verbal disclosure at join (**re-derived from a Member-reported objection, not an automated per-participant signal — redesigned while writing the Meeting Capture & Consent feature spec after grounding confirmed Vexa exposes no such signal**) |
 | language_hint | select(pl, en, mixed) | no | no | |
 
 **RecordingConsent**
 | Field | Type | Multi | Required | Notes |
 |-------|------|-------|----------|-------|
 | id | uuid | no | yes (system) | |
-| meeting_id | relation→Meeting | no | yes | |
-| participant_label | text | no | yes | raw bot-reported label at time of announcement |
-| is_host | boolean | no | yes (system) | from calendar organizer match; not used by the confirmed `implied_consent` policy — retained so `host_only` remains available as a per-Project/jurisdiction override without a schema change |
-| announced_at | datetime | no | yes (system) | |
-| response | select(granted, refused, silent) | no | yes (system) | |
-| response_at | datetime | no | no | null if `silent` |
+| meeting_id | relation→Meeting | no | yes, **unique** | **one row per Meeting, not per participant** — redesigned while writing the Meeting Capture & Consent feature spec: Vexa exposes no per-participant response channel to populate a multi-row structure from (no chat-send, no TTS, no participant-event stream in its open-core docs), so there is nothing to record per participant. What survives is the Member's own report |
+| announcement_method | select(member_verbal) | no | yes (system) | single value in MVP — the Member discloses recording themselves; kept as an enum (not a boolean) so a future bot-native announcement capability, if Vexa ever ships one, is an added value, not a schema change |
+| objection_reported | boolean | no | yes (system) | default `false`; set `true` only by the Member's own "discard this meeting" action |
+| objection_reported_by | relation→Member | no | conditional | required when `objection_reported = true` — always the Member present in the meeting, since no other identity can report this |
+| objection_reported_at | datetime | no | conditional | required when `objection_reported = true` |
+| objection_note | text | no | no | optional free-text context (e.g. "participant X objected verbally") — never required, since the Member may not have captured who/what precisely |
 
 **Transcript**
 | Field | Type | Multi | Required | Notes |
@@ -516,6 +524,7 @@ could hold both). Moved to `Issue` below instead.
 | Event | Raised when | Reacted to by |
 |-------|------------|---------------|
 | `MeetingDiscarded` | `consent_outcome` resolves to `refused_discarded` | Audit log entry (GDPR-sensitive deletion, must be traceable even though no data survives it) |
+| `TranscriptRetentionExpired` | A scheduled sweep finds a `Transcript` past its Workspace's `retention_days_transcripts` | Runs the **same** Evidence-cascade deletion as `MeetingDiscarded` (hard-deletes the Transcript/Segments), triggers the already-documented "sanctioned exception" to the Evidence invariant for any surviving `ExtractedItem` that cited it, and writes the same kind of audit log entry — **added at the Phase 4 challenger gate (CRITICAL #1):** the time-based retention invariant was fully specified in the domain model's "documented exception" since Phase 0, but had no triggering event, no gap-matrix line, and no story until this gate caught that the actual scheduled sweep was never costed |
 | `BotLobbyTimeout` | Bot stays in a Teams/Meet lobby past the configured wait (X2) | Notifies the Member to admit manually or triggers the manual-upload fallback |
 | `MeetingAssignmentTimedOut` | A Meeting is still `assignment_status = unassigned` at `scheduled_start + meeting_unassigned_grace_minutes` | Sets `bot_status = not_captured`, `not_captured_reason = unassigned_at_start`; notifies the Member — closes WF1's dead end (Phase-1 challenger CRITICAL #3) |
 | `MeetingRescheduled` | The calendar reports a changed `scheduled_start`/`scheduled_end` while `bot_status = scheduled` | Updates the Meeting row in place; the unassigned-grace window re-anchors to the new time (WF1 edge case 7) |
@@ -528,6 +537,7 @@ could hold both). Moved to `Issue` below instead.
 | `PRMerged` | GitHub reports a merge on a linked PR | WF5 closes the `Issue`; marks the source `Commitment` fulfilled (v2); frees the agent's `CapacityPlan` slot for WF4's next scheduling pass |
 | `PRClosedWithoutMerge` | GitHub reports a linked PR closed without merging (abandoned/superseded) | Re-queues the Issue for WF4 re-delegation (clearing `delegation_blocked_reason`) and frees the agent's `CapacityPlan` slot, same as `PRMerged` — **added during WF5 drafting**: without this, an abandoned PR leaves its Issue in permanent, unnoticed limbo |
 | `ClientQuestionAnswered` | A Member manually sets `answer_status = answered` | K4 computation; marks the `Commitment` fulfilled (v2) |
+| `ClientQuestionReopened` | A Member manually reverts `answer_status` back to `unanswered` (correcting a mistake, US-6.2) | Clears `answered_at`; **added at the Phase 2 challenger gate (CRITICAL #1):** without this, K4 (which must be computed live from current `answer_status`/`answered_at`, never from an append-only answered-count) and the v2 `Commitment.fulfilled` flag would stay stale after a correction. In MVP only K4 is actually live; `Commitment` isn't built yet so there is nothing to un-fulfill today — this is recorded so v2's WF7 implementation starts from a correct event, not a gap discovered later |
 | `OutboundMessageSent` | `OutboundMessage.status` becomes `approved_sent` (either channel) | Starts the K4 SLA clock (`sent_at`) |
 
 `progress_report` `OutboundMessage`s have no triggering event in MVP — they are manually
@@ -630,17 +640,25 @@ a `Meeting` row is created immediately with `assignment_status = unassigned` (so
 silently invisible, even if nothing ever gets automated from it) → the Member assigns it to a
 Project (or marks it `ignored`) in the Cadenza UI before it starts → at `scheduled_start`, if
 `assignment_status = assigned` and a Playbook exists for the Project, the bot joins via Vexa (C1)
-→ bot announces recording (visible + spoken, per Q15/X1) → participants respond, refuse, or stay
-silent → recording proceeds (or stops and discards per Q11 on any explicit refusal) → meeting
-ends, bot leaves → Vexa processes audio into a diarized `Transcript` of `Segment`s → `Transcript.
-status = ready` → `MeetingCaptured` fires, handing off to WF2. If automated capture isn't
-possible, a human uploads a **pre-transcribed text file** as a fallback (optionally speaker-
-tagged) — right-sized at the architect checkpoint from a full audio-upload-plus-diarization
-pipeline to a plain text parser against the existing `Transcript`/`Segment` schema
-(`provider = manual_upload`); untagged or partially-tagged text degrades gracefully into the
-existing Unowned Queue / `quality_flag = low_confidence` paths rather than needing a second ASR
-vendor relationship. Audio-upload diarization is deferred to v2. This also produces a `Transcript`
-reaching the same `ready` state.
+with a clearly self-identifying display name (e.g. "Cadenza (recording)") — **this is the bot's
+only confirmed passive notice capability** (§0 C1) — while Cadenza reminds the Member, before or
+at join time, to verbally announce the recording themselves; recording proceeds by default
+(implied consent, Q15) → if any participant objects during the meeting, the Member (who is
+present) manually marks the Meeting discarded in Cadenza — **there is no automated per-participant
+consent or refusal-detection capability to build on; this was assumed in the original scoping and
+corrected while writing the Meeting Capture & Consent feature spec (`om-spec-writing`) after a
+direct check of Vexa's open-core API docs found no chat-send, no TTS-speak (404 in open-core), and
+no participant/chat event stream on Google Meet** — on an explicit discard the **entire** meeting's
+audio is stopped and deleted per Q11 → otherwise, meeting ends, bot leaves → Vexa processes audio
+into a diarized `Transcript` of `Segment`s → `Transcript.status = ready` → `MeetingCaptured` fires,
+handing off to WF2. If automated capture isn't possible, a human uploads a **pre-transcribed text
+file** as a fallback (optionally speaker-tagged) — right-sized at the architect checkpoint from a
+full audio-upload-plus-diarization pipeline to a plain text parser against the existing
+`Transcript`/`Segment` schema (`provider = manual_upload`); untagged or partially-tagged text
+degrades gracefully into the existing Unowned Queue / `quality_flag = low_confidence` paths rather
+than needing a second ASR vendor relationship — independently confirmed moot anyway, since Vexa's
+own docs show it is live-join-only with no upload-transcription endpoint. Audio-upload diarization
+is deferred to v2. This also produces a `Transcript` reaching the same `ready` state.
 
 **ROI:** Removes manual note-taking entirely (today: typically one person's full attention for
 the whole call) and is the entry point of K1 — the Meeting → Linear lead-time clock effectively
@@ -673,12 +691,19 @@ announcement); the Bot (non-human, via `MeetingBotAdapter`/C1).
    the Member to admit manually or switch to upload. *Unhandled risk:* silent zero-transcript
    outcome discovered only when the PM asks for a summary that never comes — directly threatens
    K1 with no visible alarm.
-3. A participant explicitly refuses consent after recording has already started (e.g. joins late)
-   → the **entire** meeting's audio is discarded per Q11, not just the post-refusal portion →
-   `MeetingDiscarded` fires (audit trail). *Unhandled risk, mitigated:* the team loses real
-   progress captured before the refusal; this is an accepted, intentional trade-off (Q11), but it
-   must be visibly explained to the Member ("Meeting discarded: consent refused by X at HH:MM"),
-   never a silent disappearance.
+3. A participant objects to being recorded, at any point in the meeting (e.g. joins late and
+   objects, or objects mid-meeting) → the Member, present in the meeting, manually marks it
+   discarded in Cadenza — **this is a manual, owner-reported action, not an automated detection**
+   (corrected while writing the Meeting Capture & Consent feature spec: Vexa's open-core docs
+   document no chat-send, no TTS, and no participant/chat event stream to detect a refusal
+   automatically on) → the **entire** meeting's audio is discarded per Q11, not just the
+   post-objection portion → `MeetingDiscarded` fires (audit trail). *Unhandled risk, mitigated:*
+   the team loses real progress captured before the objection; this is an accepted, intentional
+   trade-off (Q11), but it must be visibly explained to the Member ("Meeting discarded: you marked
+   consent refused at HH:MM"), never a silent disappearance. *Residual risk, not fully closed:* if
+   the Member doesn't notice or act on a spoken objection in real time, nothing else in Cadenza
+   will catch it — this is now an operational reliance on the Member, not a technical gap, and is
+   the direct consequence of Vexa exposing no automated channel.
 4. Vexa disconnects mid-meeting (network drop) → a transcript covering less than a configured
    percentage of the Meeting's actual duration is tagged `quality_flag = low_confidence` rather
    than presented as complete. *Unhandled risk:* items extracted from a transcript missing the
@@ -713,10 +738,9 @@ announcement); the Bot (non-human, via `MeetingBotAdapter`/C1).
 |------|-----------|------|-------|
 | Calendar event detected | Google Calendar API (C2) | push vs. poll cadence unconfirmed | docs-only |
 | Meeting → Project assignment | Cadenza UI + matching logic | new (small) | explicit human assignment, not ML classification — deliberately simple |
-| Bot joins, announces consent | Vexa join + chat/voice announcement (C1) | announcement-message configurability unconfirmed | docs-only, ground in Phase 3 |
-| Per-participant consent capture | Vexa participant/chat events (C1) | smaller than first scoped (architect checkpoint): `Workspace.consent_silence_policy = implied_consent` (Q15) means Cadenza only needs to detect an explicit **refusal**, not parse affirmative "I agree" replies — a narrower, likely-native-event problem | flagged for Phase 3 grounding, but scope the spike around refusal-detection only |
+| Bot joins with a self-identifying name + Member reminder | Vexa `bot_name` config (C1) + Cadenza UI reminder | **resolved, re-scored down** — grounded while writing the Meeting Capture & Consent feature spec: Vexa's open-core docs confirm `bot_name` is a plain display-label config parameter (rung 2), and document no chat-send/TTS/announcement capability to build a real in-meeting notice on (TTS `speak` returns 404 in open-core; chat-send is "not implemented"). The announcement is now the **Member's own verbal disclosure**, prompted by a small Cadenza reminder — not a bot capability | grounded, no longer `docs-only` |
 | Recording + diarized transcript | Vexa (C1) | none per vendor claim | docs-only |
-| Discard-on-refusal cascade | Cadenza (hard delete) | new (small, straightforward cascade) | |
+| Discard-on-manual-objection cascade | Cadenza (hard delete, Member-triggered) | new (small, straightforward cascade) — **merged with the former "per-participant consent capture" row**: there is no automated detection to build, so this is purely the Member's manual "discard" action and its cascade, same cost as originally scoped for the cascade alone | |
 | Manual upload fallback | New: text-file upload + parser against `Transcript`/`Segment` | small (right-sized at the architect checkpoint — see §4) | no external ASR dependency in MVP; audio-upload diarization deferred to v2 |
 
 ---
@@ -1147,19 +1171,19 @@ N/A — Portal NOT USED (§2).
 
 ### Per-Workflow Gap Matrix
 
-#### WF1: Capture a meeting with consent — Total: 14 atomic commits (was 18 — re-scored at architect checkpoint #1)
+#### WF1: Capture a meeting with consent — Total: 13 atomic commits (was 16 — net −3 after the consent mechanism was grounded and redesigned while writing the Meeting Capture & Consent feature spec, on top of the Phase 4 checkpoint's +2 for the retention sweep)
 
 | Step | Capability | Gap | Scope | Commits | Notes |
 |------|-----------|-----|-------|---------|-------|
 | Calendar event detected | C2 Google Calendar API | small | app | 2 | webhook/poll handler + event→Meeting mapping; docs-only |
 | Meeting → Project assignment | none (new) | medium | app | 3 | list + assign action + grace-window logic (§3 fix) |
-| Bot joins, announces consent | C1 Vexa | small–medium | app + external | 2 | wrapper only if Vexa's announcement is configurable; **docs-only, grounding risk** |
-| Per-participant consent capture | C1 Vexa events | small–medium | app + external | 2 | **re-scored 3 → 2 at the architect checkpoint:** Q15's `implied_consent` policy only requires refusal-detection, not full consent-dialogue parsing — a narrower problem than first scoped. Still docs-only/grounding risk |
+| Bot joins with a self-identifying name + Member reminder | C1 Vexa `bot_name` config (rung 2) + Cadenza reminder UI (rung 5, new) | small | app + external | 1 | **re-scored 4 → 1 (the former "Bot joins, announces consent" [2] + "Per-participant consent capture" [2] rows), grounded while writing the feature spec:** a direct check of Vexa's open-core API docs found no chat-send (explicitly "not implemented"), no working TTS (`speak` returns 404 in open-core), and no participant/chat event stream for Google Meet — there is nothing to wrap at rung 3 as originally hoped. The announcement becomes the **Member's own verbal disclosure**, which Cadenza only needs to remind them to do; consent/refusal detection is manual (see the cascade row below), not automated. No longer `docs-only` — grounded to an actual API reference, not just a vendor claim |
 | Recording + diarized transcript | C1 Vexa | small | automation | 2 | webhook handler + Segment mapping; docs-only |
-| Discard-on-refusal cascade | none (new) | small | app | 2 | straightforward delete cascade |
-| Manual upload fallback | new + external ASR | large | app + external | 4 | **highest-risk gap in WF1** — file-upload diarization may need a separate ASR/diarization service if Vexa's docs are bot-join-only; grounding required in Phase 3 |
+| Discard-on-manual-objection cascade | none (new) | small | app | 2 | straightforward delete cascade, now explicitly triggered by the Member's own "discard this meeting" action (no automated detection exists to trigger it otherwise) — same cost as originally scoped for the cascade alone |
+| Manual upload fallback | new, text-only | small | app | 1 | **re-scored 4 → 1, fixing a stale row never synced after architect checkpoint #1** — checkpoint #1 already decided (and §3's WF1 platform-readiness row already said) that MVP accepts a **text** transcript upload, not raw audio, so no ASR/diarization service is needed; this row still showed the pre-checkpoint "4 + external ASR" estimate. **Grounded while writing the feature spec:** a live check of Vexa's public API docs confirms Vexa is a live-join-only service with no file-upload transcription endpoint — independently confirming the text-only design was the right call, not just an estimate |
+| Scheduled retention/deletion sweep (US-1.5, added at the Phase 4 challenger gate) | none (new) | small | app | 2 | time-based trigger for the **same** cascade logic as the manual-discard path — a daily job finds Transcripts past `retention_days_transcripts` and reuses the existing deletion path; this was already a fully-specified "documented exception" invariant in §1.4 since Phase 0, just never costed |
 
-#### WF2: Meeting → approved items — Total: 14 atomic commits
+#### WF2: Meeting → approved items — Total: 18 atomic commits (was 16 — +2 for Auto Mode, US-2.5, added at the Phase 4 challenger gate)
 
 | Step | Capability | Gap | Scope | Commits | Notes |
 |------|-----------|-----|-------|---------|-------|
@@ -1168,6 +1192,8 @@ N/A — Portal NOT USED (§2).
 | Speaker resolution | none (new) | medium | app | 3 | SpeakerMapping + Provisional Contact creation |
 | Approval Queue UI | none (new) | large | app | 4 | multi-entity, multiple actions, Unowned-Queue partition, quality-flag banner |
 | New-item notification | none (new) | small | app | 1 | in-app only for MVP; channel TBD |
+| Evaluate/apply Auto Mode (US-2.5, added at the Phase 4 challenger gate) | none (new) | small | app | 2 | Project-level toggle (already named in §3.5) + the `approval_mode = auto` legality check (already a §1.4 invariant: only `kind = action_item` **and** `is_client_facing = false`) — WF2's own journey text and edge case 4 already assumed this existed since Phase 1, it was just never costed as its own line |
+| Extraction-failure handling (US-2.4, added at the Phase 2 challenger gate) | none (new) | small | app | 2 | distinct `failed` state banner on the Meeting record (never looks like a zero-item completed run) + manual-retry action |
 
 #### WF3: Approved Action Item → Ready, agent-ready Issue — Total: 9 atomic commits (was 10 — re-scored at architect checkpoint #1)
 
@@ -1199,7 +1225,7 @@ N/A — Portal NOT USED (§2).
 > is mostly native integration (C4) rather than new domain logic. A healthy sign the capability
 > catalog, not invented code, is doing the work here.
 
-#### WF6: Client loop (minimal) — Total: 10 atomic commits (was 9 — re-scored at architect checkpoint #1)
+#### WF6: Client loop (minimal) — Total: 13 atomic commits (was 10 — +3 for US-6.4/Progress Report at the Phase 2 challenger gate, which §4 had never scored despite `progress_report` existing in the domain model since Phase 0)
 
 | Step | Capability | Gap | Scope | Commits | Notes |
 |------|-----------|-----|-------|---------|-------|
@@ -1208,6 +1234,7 @@ N/A — Portal NOT USED (§2).
 | Gmail draft creation | C8 (`drafts.create`) | none–small | app + external | 1 | thin wrapper |
 | Direct send + delivery status | C8 (`messages.send`) | small–medium | app + external | 3 | **re-scored 2 → 3 at the architect checkpoint (underscored, not overscored):** Gmail has no native push webhook for send/bounce status — bounce detection typically means watching the mailbox for an incoming Delivery Status Notification and correlating it back to the sent message, fiddlier than "a webhook"; flagged for Phase 3 grounding alongside the other `docs-only` rows |
 | Manual answer marking UI | none (new) | small | app | 2 | |
+| Generate Progress Report (US-6.4) | C6 LLM (reuses WF2 plumbing) | small–medium | app + external | 3 | **added at the Phase 2 challenger gate:** aggregation query over recently-completed Issues + answered Questions for a Project, template/compose, and the manual-trigger UI — this `OutboundMessage` kind existed in the domain model since Phase 0 but had no owning story or gap-matrix row until this gate |
 
 #### WF7: Project memory & stale commitments — v2, not scored
 
@@ -1226,17 +1253,24 @@ semantic cross-meeting matcher (edge case 2) alone is likely a 5+ external-depen
 
 | Workflow | Business Priority | Atomic Commits (raw) | Workaround? | Commits (effective) | Blocks ROI? |
 |----------|------------------|----------------------|-------------|---------------------|-------------|
-| WF1 | P0 | 14 | none practical — manual note-taking defeats the entire premise | 14 | yes |
-| WF2 | P0 | 14 | a human writes the summary/issues manually (today's status quo) | 14 | yes |
+| WF1 | P0 | 13 | none practical — manual note-taking defeats the entire premise | 13 | yes |
+| WF2 | P0 | 18 | a human writes the summary/issues manually (today's status quo) | 18 | yes |
 | WF3 | P0 | 9 | a human hand-writes the Issue Brief (today's status quo) | 9 | yes |
 | WF4 | **P1** (was P0 — checkpoint) | 6 | a human manually assigns every Issue (fully viable, not just possible) | 6 | partially — K2 degrades, system still functions; can ship as a fast-follow, not a gate |
 | WF5 | P0 | 4 | none needed — mostly native integration already | 4 | no (cheap, but still required to close the loop) |
-| WF6 | P1 | 10 | a human manually drafts/sends client e-mail (today's status quo) | 10 | yes, for K4/K3 — core delivery value survives without it |
+| WF6 | P1 | 13 | a human manually drafts/sends client e-mail (today's status quo) | 13 | yes, for K4/K3 — core delivery value survives without it |
 | WF7 | P2 (v2) | not scored | n/a | n/a | n/a — deferred |
 
-**MVP total: ≈ 57 atomic commits across WF1–WF6** (down from 64 pre-checkpoint). The true MVP
-spine is WF1→WF2→WF3→WF5 (41 commits, P0, the capture→extract→issue→merge chain with no
-substitute); WF4 (6) and WF6 (10) are real but can trail as fast-follows without blocking the
+**MVP total: ≈ 63 atomic commits across WF1–WF6** (down from 64 pre-checkpoint-1, then +5 at the
+Phase 2 challenger gate for two gaps the Phase 1 gap matrix never scored [US-2.4 extraction-failure
+handling, +2; US-6.4 Progress Report, +3], then +4 at the **Phase 4** challenger gate for two more
+pre-existing-but-uncosted non-negotiables [US-1.5 the GDPR scheduled retention sweep, +2; US-2.5
+Auto Mode evaluation, +2], then **−3 at the Phase 5 feature-spec gate** when direct research
+against Vexa's actual API docs (not a vendor claim) confirmed its consent/announcement capability
+assumed in WF1 doesn't exist — redesigned around a cheaper Member-mediated mechanism instead of a
+bot wrapper that was never buildable as scoped. The true MVP spine is WF1→WF2→WF3→WF5 (44 commits,
+P0, the capture→extract→issue→merge chain with no substitute); WF4 (6) and WF6 (13) are real but
+can trail as fast-follows without blocking the
 spine's own K1 story. The single largest remaining line items are WF2's LLM extraction + Approval
 Queue UI (4 + 4) and WF1's extraction-adjacent steps — the genuine engineering core of Cadenza,
 not platform wrapping.
@@ -1259,7 +1293,7 @@ not platform wrapping.
 
 | Capability | Usage | Adapter | Notes |
 |-----------|-------|---------|-------|
-| C1 Vexa | as-is, behind an adapter | `MeetingBotAdapter` | consent-capture scope narrowed at the checkpoint (refusal-detection only, per Q15) |
+| C1 Vexa | as-is, behind an adapter, for join/record/transcribe only | `MeetingBotAdapter` | consent/announcement is **not** a Vexa capability used here — grounded while writing the Meeting Capture & Consent feature spec (no chat-send/TTS/participant-event capability in Vexa's open-core docs); the Member's own verbal disclosure plus a manual Cadenza-side "discard" action replace what was originally scoped as a bot wrapper |
 | C2 Google Calendar | as-is | `CalendarAdapter` | |
 | C3 Linear | as-is (API/webhooks), extended via mirrored Issue state | `TrackerAdapter` | |
 | C4 Linear↔GitHub native linking | as-is, configuration only | none — zero Cadenza code (§4, WF5) | |
@@ -1327,17 +1361,30 @@ time — the grace window (`meeting_unassigned_grace_minutes`) closes, the meeti
 `not_captured` / `unassigned_at_start`, and it stays visible in the Meetings list with that status
 — not quietly dropped.
 
-**US-1.3** As a meeting participant (no Cadenza account), I'm told the meeting is being recorded
-and can refuse so that my consent is actually respected.
-Success: the announcement reaches every participant, including one who joins late; an explicit
-refusal stops and discards the whole recording, never a partial one; identity checkpoint —
-external, no identity at all (§2), acts only through the bot's own interface.
-**Happy path:** silence is treated as consent per the confirmed `implied_consent` policy (Q15);
-the meeting captures normally.
-**Alternate paths:** a participant who joins mid-meeting gets the same announcement a first-join
-participant would.
-**Failure paths:** a participant explicitly refuses — `MeetingDiscarded` fires, the owner is
-notified with the reason and timestamp, and no audio or transcript persists for that meeting.
+**US-1.3** As the owner, I'm reminded to announce recording myself and can discard the meeting on
+the spot if someone objects, so that consent is actually respected even though the bot has no
+announcement or refusal-detection capability of its own.
+Success: the bot joins with a self-identifying display name as a passive visual notice; Cadenza
+shows the owner a reminder to verbally disclose recording; a "discard this meeting" action is
+always one click away for the whole meeting's duration; identity checkpoint — `owner` (internal)
+performs the disclosure and the discard action; meeting participants remain external with no
+Cadenza identity and no direct interface to the bot at all — **redesigned at this same gate
+(originally scoped the opposite way, with the participant acting through the bot's own
+interface): grounded while writing the Meeting Capture & Consent feature spec, Vexa's open-core
+docs document no chat-send, no working TTS, and no participant-event stream to build a
+participant-facing interface on.**
+**Happy path:** the owner discloses recording verbally at the meeting's start (prompted by
+Cadenza's reminder); nobody objects; silence is treated as consent per the confirmed
+`implied_consent` policy (Q15); the meeting captures normally.
+**Alternate paths:** a participant joins mid-meeting — the owner is expected to repeat the
+disclosure for latecomers themselves (Cadenza cannot automate this either); nothing in Cadenza
+tracks whether the owner actually did, since there is no channel to verify it against.
+**Failure paths:** a participant objects, at any point — the owner clicks "discard this meeting"
+→ `MeetingDiscarded` fires, no audio or transcript persists. *Residual risk, stated, not solved:*
+if the owner doesn't notice or act on a verbal objection in real time, Cadenza has no independent
+way to catch it — this is now an operational reliance on the owner, a direct and explicit
+consequence of Vexa exposing no automated consent channel, not a gap this feature can close with
+more code.
 
 **US-1.4** As the owner, I upload a text transcript for a meeting the bot couldn't capture so that
 I don't lose the meeting's content.
@@ -1352,6 +1399,25 @@ assignment as part of the same action — it never creates an orphaned Transcrip
 (this is also stated in the cross-story matrix below, since it touches US-1.2).
 **Failure paths:** a malformed or empty file is rejected with a clear error; the Meeting stays
 `not_captured` and no partial `Transcript` is created.
+
+**US-1.5** As the owner, meeting recordings and transcripts past the Workspace's retention
+window are automatically and permanently deleted so Cadenza never holds data longer than GDPR
+allows, without me having to remember to do it.
+Success: a scheduled sweep finds every `Transcript` past `retention_days_transcripts` and runs
+the same Evidence-cascade deletion as an explicit refusal (`TranscriptRetentionExpired`, §1.4);
+identity checkpoint — `owner` configures the retention window once in Workspace settings, the
+sweep itself runs with no human in the loop (**added at the Phase 4 challenger gate** — this was
+a fully-specified domain invariant since Phase 0 but had no owning story until this gate caught
+that the scheduled sweep itself was never costed).
+**Happy path:** the sweep runs daily, hard-deletes Transcripts/Segments past the threshold, and
+writes the same kind of audit log entry as `MeetingDiscarded` — traceable even though no content
+survives it.
+**Alternate paths:** a Segment a surviving `ExtractedItem` still cites gets deleted anyway — this
+is the **documented, sanctioned exception** to the Evidence invariant (§1.4): GDPR deletion wins
+over domain-model purity, and it is the only case where Evidence is allowed to go stale.
+**Failure paths:** the sweep job itself fails or is interrupted partway through a batch — it must
+be idempotent/resumable (re-running it never double-processes an already-deleted Transcript, and
+never leaves a Transcript half-deleted with some but not all of its Segments gone).
 
 ### WF2: Meeting → approved items
 
@@ -1391,6 +1457,37 @@ pick "merge into" and select the target item from the same meeting.
 **Failure paths:** the owner tries to merge into an item from a different meeting — rejected by
 the same-extraction-run invariant (fixed at the Phase-1 challenger gate), with a clear message
 that cross-meeting merging isn't supported in MVP.
+
+**US-2.4** As the owner, I'm notified when extraction fails on a captured meeting so a technical
+failure never looks like an uneventful meeting.
+Success: `ExtractionRun.status = failed` after the automatic retry (WF2 edge case 1) is visibly
+distinct in the Meeting record from a `completed` run that legitimately produced zero items; the
+owner gets a notification either way; identity checkpoint — `owner`, internal.
+**Happy path:** n/a (this story exists for the failure path — **added at the Phase 2 challenger
+gate, CRITICAL #2:** WF2's own edge-case list already named this risk ["a captured meeting
+silently produces zero items... nobody notices anything is missing"] but no story owned fixing
+it before this gate).
+**Alternate paths:** the owner triggers a manual retry on the failed run from the Meeting page —
+on success, a fresh `ExtractionRun` starts normally and items land in the Approval Queue as usual.
+**Failure paths:** the manual retry also fails — the Meeting stays visibly `failed`, retriable
+again, never silently reverting to looking like a normal completed-with-zero-items meeting.
+
+**US-2.5** As the owner, I enable Auto Mode on a Project so purely internal, non-client-facing
+Action Items skip the manual approval step.
+Success: `approval_mode` flips to `auto` only for items where `kind = action_item` **and**
+`is_client_facing = false` (the existing §1.4 legality invariant) on an Auto-Mode Project;
+identity checkpoint — `owner`, internal (**added at the Phase 4 challenger gate** — WF2's own
+journey text and edge case 4 already assumed Auto Mode existed since Phase 1, and §3.5 already
+named its UI toggle, but no story or gap-matrix line ever costed building it).
+**Happy path:** the owner toggles Auto Mode on for a Project; the next matching Action Item is
+auto-approved and proceeds straight to WF3, still fully visible in the Approval Queue's history
+(approved, not hidden) for audit.
+**Alternate paths:** the owner disables Auto Mode mid-stream — only future items are affected;
+anything already auto-approved stays approved, nothing is retroactively un-approved.
+**Failure paths:** an item that's unowned, client-facing, or low-confidence is never auto-approved
+regardless of the Project's Auto Mode setting — the existing invariant (and the Unowned-Queue/
+client-facing blocks from US-2.2/WF2 edge case 4) take precedence; no `OutboundMessage` is ever
+auto-approved under any circumstance (X4), a boundary Auto Mode never touches.
 
 ### WF3: Approved Action Item → Ready, agent-ready Issue
 
@@ -1484,7 +1581,40 @@ reversible if the owner marked the wrong item in a batch by mistake; identity ch
 **Alternate paths:** the client answered out-of-band (a call, Slack) — the owner still marks it
 answered manually, the same mechanism either way (confirmed by design, WF6 edge case 1).
 **Failure paths:** the owner marks the wrong question in a multi-question batch — the same manual
-toggle sets it back to `unanswered`, correcting the mistake without any data loss.
+toggle sets it back to `unanswered`; `ClientQuestionReopened` fires, `answered_at` is cleared, and
+K4 (computed live off current `answer_status`/`answered_at`, never an append-only count) is
+correct again on its next read — **fixed at the Phase 2 challenger gate (CRITICAL #1):** the
+original story said "no data loss" but didn't say the side-effecting event's output was actually
+reversed, which would have left K4 and the v2 `Commitment.fulfilled` flag silently stale.
+
+**US-6.3** As the owner, I review and send the auto-drafted Meeting Summary so the client gets a
+recap without me writing one from scratch.
+Success: the `meeting_summary` `OutboundMessage` is pre-filled by `ExtractionRunCompleted`, the
+owner can edit before approving, delivery is gated exactly like US-6.1 (same approval/channel
+mechanism, different `kind`); identity checkpoint — `owner`, internal.
+**Happy path:** one meeting, one summary — approve and send as drafted or lightly edited.
+**Alternate paths:** two meetings with the same Client on the same day produce two separate
+`meeting_summary` drafts (WF6 edge case 4) — both surface in the Approval Queue distinctly; the
+owner manually combines them into one edited message before sending, or sends both. Cadenza never
+silently merges them itself (no reliable rule for "these are the same update").
+**Failure paths:** the `ExtractionRun` that would have produced this summary fails (see US-2.4) —
+no `meeting_summary` draft is ever created for that meeting; the owner falls back to drafting one
+manually from the Meeting record, same as any other missing-summary case, never a silent gap with
+no UI trace.
+
+**US-6.4** As the owner, I trigger and send a Progress Report for a Project so the client gets a
+status update without me compiling one by hand.
+Success: a `progress_report` `OutboundMessage` is created on manual trigger (no automatic event —
+confirmed in §1.4), drafted from recently completed Issues and answered questions for the Project,
+gated through the same approval/channel mechanism as any other Outbound Message; identity
+checkpoint — `owner`, internal.
+**Happy path:** the owner triggers it from the Project page, reviews, approves, sends.
+**Alternate paths:** triggered with nothing new to report since the last one — the draft says so
+explicitly rather than fabricating filler content.
+**Failure paths:** the owner triggers it twice in quick succession before sending the first — both
+drafts coexist in the Approval Queue (no dedup rule exists for `progress_report`, unlike the
+`merged_into_existing` path for `ExtractedItem`s); the owner discards the stale one manually,
+same mechanism as rejecting any other pending Outbound Message.
 
 ### WF7: Project memory & stale commitments (v2)
 
@@ -1509,6 +1639,12 @@ Success:
 - Login shows only the UI §3.5 defines for `owner` — there's only one role to seed in MVP (§2)
 - Seeding is idempotent — running it twice creates no duplicates
 - Demo user e-mail follows a documented pattern (e.g. `owner@demo.local`)
+**Failure paths (added at the Phase 2 challenger gate, WARNING #9):** the seed run is interrupted
+partway (e.g. the Workspace row commits but Member creation fails) — re-running it from scratch
+must not leave two partial Workspaces; the seed script is wrapped in a single transaction, not a
+sequence of independent writes. Run against a non-empty database — refuses with a clear error
+("already seeded" / "target database not empty") rather than creating a second demo Workspace
+silently alongside real data.
 
 **US-0.2** As someone evaluating Cadenza, I start it after seeding and see realistic demo data so
 that I can understand the domain without reading source code.
@@ -1523,6 +1659,9 @@ Success:
 - A demo `OutboundMessage` in each channel (`gmail_draft`, `direct_send`) and one answered
   `ClientQuestion`
 - All demo entity names contain a "Demo" marker
+**Failure paths (added at the Phase 2 challenger gate, WARNING #9):** the seed script is re-run
+after the owner has already created real data in the demo Workspace — it must detect
+non-seed-marked rows and refuse rather than deleting or overwriting real content it doesn't own.
 
 #### Checklist (domain stories)
 - [x] Every story has persona + action + measurable outcome + success criteria
@@ -1548,6 +1687,11 @@ Success:
 | US-5.1 (PR merge auto-closes) | `Issue.tracker_status`, `closed_at` | US-4.2 (manually-assigned Issues) | **Checked, no conflict:** WF5's native auto-close (C4) applies to any `assignee_type`, not only agent-delegated Issues — a manually-assigned Issue closes on merge exactly the same way. Confirmed explicitly, not assumed | No mitigation needed |
 | US-1.4 (manual upload) | `Transcript`, `Meeting.assignment_status` (if previously unassigned) | US-1.2 | **Dependency, not a conflict:** the upload flow itself prompts for Project assignment when needed, so it can never create an orphaned Transcript with no Project — stated once here instead of risking two inconsistent descriptions of the same rule | The upload UI (§3.5) is the single place this is implemented |
 | US-6.2 (mark answered), US-5.1 (merge), US-2.1 (approve) | `ClientQuestionAnswered`, `PRMerged`, `ItemApproved` events | WF7 (US-7.1, v2) | **Forward-compatibility note, not a conflict:** these MVP events already exist and fire correctly; when WF7 ships in v2 it consumes them as-is — no MVP story needs to change to support it later | None needed now — recorded so Phase 4 phasing doesn't assume rework |
+| US-3.2 (Linear sync retry) | `IssueBrief.tracker_sync_status`, `Issue.tracker_issue_id` | US-4.1 (auto-delegate) | **Stale precondition, added as its own row at the Phase 2 challenger gate (WARNING #7a):** this interaction was already resolved in prose (the `IssueReady` event is conjoined on successful sync, §1.4) but never recorded as a matrix row in its own right, risking the fix being missed on a future re-read | Already fixed via the `IssueReady` conjoined-condition change — this row exists purely so the matrix is self-sufficient without reading WF4's prose |
+| US-2.4 (extraction failure) | `ExtractionRun.status = failed` | US-6.3 (Meeting Summary) | **Dependency, not a conflict, added at the Phase 2 challenger gate:** `ExtractionRunCompleted` never fires on a failed run, so no `meeting_summary` draft is auto-created for that meeting — US-6.3's own failure path already states the manual fallback | No mitigation needed beyond US-6.3's stated fallback — recorded here so the dependency is visible from both sides |
+| US-6.2 (mark answered / reopen) | `ClientQuestionAnswered` / `ClientQuestionReopened`, `answer_status`, `answered_at` | K4 (live metric) | **Fixed at the Phase 2 challenger gate (CRITICAL #1):** reopening a wrongly-marked question must clear `answered_at`, or K4 (computed live) would keep counting it as answered-on-time after the correction | `ClientQuestionReopened` event added (§1.4); K4 defined as a live query over current field state, never an append-only counter |
+| US-1.5 (retention sweep) | hard-deletes `Transcript`/`Segment` rows | US-1.4 (manual upload), any `ExtractedItem` still citing a deleted Segment | **Checked, no new conflict — added at the Phase 4 challenger gate:** this is exactly the "documented, sanctioned exception" to the Evidence invariant that §1.4 specified since Phase 0 (GDPR deletion wins over domain-model purity); US-1.4-uploaded Transcripts age out through the identical path as bot-captured ones, no special case needed | No new mitigation — the exception was already written; this row exists so the sweep's interaction with it is visible in the matrix, not only in §1.4's invariant list |
+| US-2.5 (Auto Mode) | `ExtractedItem.approval_mode = auto`, `status = approved` (no human action) | US-2.1 (manual approve), US-4.1 (auto-delegate) | **Checked, no conflict — added at the Phase 4 challenger gate:** an auto-approved item hands off to WF3/WF4 through the exact same `ItemApproved`/`IssueReady` events a manually-approved item does; WF4's own `is_client_facing` gate and the Unowned-Queue block are untouched by Auto Mode, since both are enforced *before* approval, not bypassed by it | No mitigation needed — Auto Mode only skips the human click, never the invariants that gate it |
 
 ### Conflict patterns checked
 
@@ -1565,44 +1709,382 @@ Success:
 
 #### Checklist
 - [x] Every story's state changes checked against every other story's preconditions
-- [x] Missing stories, contradictions, and missing domain events fixed now (`llm_original_summary_text`, the `IssueReady` timing fix) — not deferred as open questions
+- [x] Missing stories, contradictions, and missing domain events fixed now (`llm_original_summary_text`, the `IssueReady` timing fix, `ClientQuestionReopened`) — not deferred as open questions
 - [x] Race conditions identified have a stated mitigation
+- [x] Phase 2 challenger gate run (fresh subagent): 3 CRITICAL fixed inline (US-6.2 reversal event,
+  US-2.4 extraction-failure story, US-6.0/US-6.4 missing Outbound Message stories); 7 WARNING — 2
+  fixed inline (the US-3.2↔US-4.1 matrix row, US-0.1/0.2 failure paths), 5 logged as non-blocking
+  Open Questions (Q-NB8–Q-NB12, §10) rather than invented a resolution for. Full findings in
+  `.ai/specs/app-spec-notes/challenger-phase2.md`
 
 ---
 
 ## 6. User Story Gap Analysis `Architect`
 
-> Every MVP story maps to the same workflow-level adapters/mechanisms already scored in §4 — no
-> story introduces a platform capability outside that set. Listed here as confirmation, not
-> re-scored in finer detail, since §4's per-workflow commits already include every step these
-> stories exercise (the Approval Queue UI commit covers US-2.1/2.2/2.3, etc.).
+> Phase 3: every story is walked through §0's capability ladder — (1) the block already does it,
+> zero code; (2) configuration of the block; (3) the block's extension point (webhook, MCP, Agent
+> SDK); (4) Cadenza orchestration logic; (5) new Cadenza domain code — stopping at the first
+> match. No `platform.repo` is configured for Cadenza (it integrates external SaaS/OSS blocks,
+> not a host application framework — Q8), so no mapping here can be grounded by `om-gap-analysis`
+> against a validated checkout; every row stays `docs-only` exactly as it already was in §0/§4,
+> and the specific claims that decide MVP phasing are consolidated in **Q-NB13** below rather than
+> re-stated story by story.
 
-| Story | Platform Match | Atomic Commits | Notes |
-|-------|----------------|-----------------|-------|
-| US-1.1–1.4 | §4 WF1 row (14 commits total) | — | no story needs a capability beyond WF1's own matrix |
-| US-2.1–2.3 | §4 WF2 row (14 commits total) | — | `llm_original_summary_text` is a field addition inside the existing Approval Queue UI commit, not a new one |
-| US-3.1–3.2 | §4 WF3 row (9 commits total) | — | the `IssueReady` timing fix changes event-wiring logic inside the existing "Create Issue in Linear" commit, not a new one |
-| US-4.1–4.2 | §4 WF4 row (6 commits total) | — | the idempotent-delegation mitigation is a small addition inside the existing count-check commit |
-| US-5.1 | §4 WF5 row (4 commits total) | — | |
-| US-6.1–6.2 | §4 WF6 row (10 commits total) | — | |
-| US-7.1 | §4 WF7 (v2, not scored) | — | |
-| US-0.1/0.2 | new — seed/demo data script | +2 | not previously counted in §4 (workflow gaps, not a user-facing workflow); added to the MVP total below |
+| Story | Rung reached | Capability | Atomic Commits | Notes |
+|-------|--------------|-----------|-----------------|-------|
+| US-1.1 (Calendar connect) | 4 — Cadenza orchestration over C2's extension point | C2 Google Calendar API | 2 | OAuth + webhook/poll → Meeting mapping; `docs-only` (push vs. poll cadence unconfirmed) |
+| US-1.2 (assign Meeting→Project) | 5 — new | none | 3 | no block does project-assignment; list UI + grace-window logic |
+| US-1.3 (consent announce/capture + discard) | 2 for `bot_name` config (rung 2, confirmed) + 5 for the discard cascade (new) | C1 Vexa `bot_name` config | 1 (name+reminder) + 2 (discard cascade) | **resolved, re-scored down — grounded, not `docs-only`.** This was flagged as WF1's highest-priority risk when §6 first ran (Phase 3); direct research against Vexa's open-core API docs during the F1 feature spec confirmed no announcement/refusal-detection capability exists at all (no chat-send, no working TTS, no participant-event stream), so there was no rung-3 wrapper to find — the mechanism was redesigned around a Member-mediated disclosure instead, at a lower cost (4→3) than either rung-3 or rung-5 estimate first assumed |
+| US-1.4 (manual upload fallback) | 5 — new + external ASR | C1 claim does not cover this path | 4 | **the single highest-risk gap in the whole MVP** — needs a separate diarization service if Vexa is bot-join-only; rung could not even reach 3 without that confirmation |
+| US-2.1–2.3 (review/resolve/merge) | 5 — new (Approval Queue UI, Speaker Mapping) | C6 LLM feeds it (rung 3 for extraction itself, below) | 10 (within WF2's 16) | the Approval Queue surface is Cadenza's own differentiator — no block provides a human-review inbox for extracted items |
+| — LLM extraction call (underlies US-2.1–2.4) | 3 — C6's own API, not Cadenza's orchestration | C6 LLM adapter | 4 | prompt + structured-output parsing; `n/a` grounding (contract-only capability, not a vendor doc claim) |
+| US-2.4 (extraction-failure handling) | 4 — Cadenza orchestration (retry + distinct failed state) | C6 (reacting to its failure) | 2 | added at the Phase 2 challenger gate; the retry call itself is rung 3, the failure-surfacing is rung 4 |
+| US-3.1 (Issue Brief + DoR) | 3 for Issue creation, 5 for brief drafting/DoR | C3 (create mutation, rung 1–2: "thin wrapper over a native mutation") + C6 (drafting, rung 3) + DoR eval (new, rung 5) | 1 (create) + 4 (draft) + 2 (DoR) | Issue creation is as cheap as this spec gets short of WF5; the brief/DoR logic is genuine new domain code |
+| US-3.1 repo file hints (alternate path) | 3 — re-scored at architect checkpoint #1 | GitHub native code-search API | 2 | moved from a bespoke rung-5 ranking heuristic to GitHub's own extension point — exactly the kind of re-mapping this ladder is meant to force |
+| US-3.2 (sync-retry notification) | 4 — orchestration | C3 (reacting to its failure) | 0 incremental | folds into the Create-Issue commit already counted; the `IssueReady` timing fix (§1.4) is a wiring change, not new scope |
+| US-4.1 (auto-delegate) | 5 for the count check, 1–2 for the write | none (count) / C3 issue-update mutation (write) | 2 (count) + 1 (write) | the concurrency-count gate (re-scored at checkpoint #1 from an hour-based engine) is the only new logic; the actual delegation write is as thin as WF5's |
+| US-4.2 (Needs-Your-Call UI) | 5 — new | none | 3 | no block surfaces a "blocked and why" queue |
+| US-5.1 (PR loop to merge) | **1–2 — the cheapest rung in the entire spec** for linking/close; 5 for the one new invariant | C4 native Linear↔GitHub (zero code) + C3 webhooks (rung 3, mirroring) | 0 (link) + 0 (auto-close) + 1 (Review Gate guard, new) + 3 (webhook mirroring, rung 3) | confirms WF5's Phase 1 finding: this workflow is mostly configuration, not code — the healthiest signal in the gap analysis that the catalog, not invented logic, is doing the work |
+| US-6.1 (client questions batch + send) | 5 (batch) / 1–2 (Gmail draft) / 3 (direct send) | none (batch) / C8 `drafts.create` (rung 1–2) / C8 `messages.send` (rung 3) | 2 + 1 + 3 | direct-send's bounce handling is the other major `docs-only` risk (Q-NB13) — Gmail has no push webhook for it |
+| US-6.2 (mark answered/reopened) | 5 — new | none | 2 | no block tracks "did the client reply" against an internal question record |
+| US-6.3 (Meeting Summary) | 3 — reuses C6's extension point | C6 LLM adapter | 2 | same drafting mechanism as US-2.1's extraction, new prompt/template only |
+| US-6.4 (Progress Report) | 3 for drafting, 5 for aggregation/trigger | C6 (rung 3) + new aggregation query + trigger UI (rung 5) | 3 | the gap this story itself surfaced at the Phase 2 gate — `progress_report` had no platform mapping until now |
+| US-7.1 (v2) | not walked — blocked on Q-NB6 before a rung can even be assigned | — | not scored | the semantic cross-meeting matcher (WF7 edge case 2) is very unlikely to reach above rung 5 even once scoped |
+| US-0.1/US-0.2 (seed/demo) | 5 — new | none | 2 | no block seeds Cadenza's own domain data |
+| US-1.5 (retention sweep) | 5 — new (orchestration of an existing cascade) | none (the cascade itself is already built for US-1.3's discard path) | 2 | **added retroactively at the Phase 4 challenger gate** — this row didn't exist when Phase 3's ladder walk first ran; included here for completeness rather than left as a Phase-4-only addendum |
+| US-2.5 (Auto Mode) | 5 — new (a Project-level toggle + an already-modeled legality check) | none | 2 | **added retroactively at the Phase 4 challenger gate** — same reason as US-1.5 |
 
-**Revised MVP total: ≈ 59 atomic commits** (57 from §4 + 2 for seed/demo data, US-0.1/0.2).
+**Ladder-walk finding:** every story that reaches rung 1–3 does so through C3/C4/C6/C8's own
+native mutations or APIs, exactly as the capability catalog promises — no story was found using
+new code where a cheaper rung existed that §4/checkpoint #1 hadn't already caught (WF3's file
+hints, WF4's concurrency count). The stories that land on rung 5 (Approval Queue, Speaker Mapping,
+Needs-Your-Call, seed data, most of WF6's drafting/batching) are Cadenza's own differentiating
+domain logic — no capability in §0 claims to provide a human-review inbox, speaker resolution, or
+a capacity-aware delegation queue, so rung 5 is the correct, not the lazy, answer for them.
+
+**Revised MVP total at Phase 3 close: ≈ 64 atomic commits** (62 from the Phase-2-updated §4 + 2
+for seed/demo data, US-0.1/0.2) — **unchanged by the ladder walk itself**: Phase 3 re-confirmed
+the Phase 1/checkpoint-1 scoring story by story rather than finding a new re-scoring opportunity.
+**Superseded at Phase 4** (US-1.5 retention sweep +2, US-2.5 Auto Mode +2 — see §7, both caught by
+the Phase 4 challenger gate, not by this ladder walk): total was **≈ 68 atomic commits**.
+**Superseded again during the Phase 5 F1 feature spec** (US-1.3 re-scored 4→1 net, −3, after
+direct research against Vexa's API docs found no consent/announcement capability to build on —
+see §4 WF1, §1.4 `RecordingConsent`): current total is **≈ 65 atomic commits**.
 
 #### Checklist
-- [x] Every story mapped to a specific platform capability/mechanism with an atomic-commit estimate
-- [x] Every mapping grounded in §4's existing scoring — no new `docs-only` claims introduced
-- [ ] Architect checkpoint #2 (story-to-platform mapping) — deferred to Phase 3, per the skill's phase order (checkpoint #2 follows the full platform mapping, not this story list alone)
+- [x] Every story mapped to a specific platform capability/mechanism with an atomic-commit estimate, now with an explicit capability-ladder rung (1–5) per the Phase 3 procedure
+- [x] Every mapping that decides a phase is `docs-only` and logged — consolidated as **Q-NB13** (§10) rather than repeated per row; no `platform.repo`/tracker descriptor is configured, so none could be grounded against a validated checkout or checked against upstream PRs/issues
+- [x] Architect checkpoint #2 (story-to-platform mapping: missed capability? overengineered?) — run below
+
+### Architect checkpoint #2
+
+Dispatched a fresh-context subagent with the App Spec so far and the §0 capability catalog, asked
+only: (a) did we miss a platform capability a high-scored gap could use instead, and (b) did we
+overengineer anything where configuration or an extension point would suffice.
+
+**Verdict: 3 findings under (a), 2 under (b) — none confirmed, none blocking.** The strongest (a)
+finding is that Linear's native Triage inbox might absorb the Action-Item slice of the Approval
+Queue UI (the single largest new-code line item in this spec); the strongest (b) finding is that
+Cyrus's own Linear-Agent-SDK polling loop might already self-throttle, making WF4's persisted
+concurrency count-check partly redundant. Every finding is a vendor-capability claim that needs a
+cheap spike, not a domain decision this spec can resolve by more analysis — consolidated as
+**Q-NB14** (§10) rather than re-opening §4/§6's scoring now. Full reasoning in
+`.ai/specs/app-spec-notes/architect-checkpoint2.md`.
 
 ---
 
 ## 7. Phasing & Rollout `PM`
 
-Not written yet — this is Phase 4 of the authoring process (phasing by business priority × gap
-score × blocker status, with role-reversal acceptance criteria), which comes after Phase 3
-(platform mapping + gap matrix #2 + architect checkpoint #2). Placeholder kept here so the
-section numbering matches the template.
+> Ordered by business priority × gap score × blocker status (§4 Gap Summary). Each phase ships a
+> complete, usable increment with a real workaround for anything deferred — never a half-done
+> workflow. WF7 (v2) is excluded from MVP phasing entirely (blocked on Q-NB6, not scored in §4).
+
+### Phase 1: Capture → Approve → Ready Issue → Merge (the spine)
+
+**Goal:** The owner can run a real client/team meeting through Cadenza end to end — captured
+with consent, triaged into an evidence-linked queue, turned into an agent-ready Linear Issue, and
+closed automatically when the agent's PR merges — with no Cadenza code for scheduling or client
+comms yet.
+
+**Why this order:** WF1→WF2→WF3→WF5 is the one chain with **no practical workaround** — it's the
+product's entire premise (§4 Gap Summary). WF4 and WF6 both have a fully viable manual
+workaround (the owner assigns Issues and writes client e-mails by hand, today's status quo), so
+neither one gates this phase.
+
+| Story | What ships | Commits |
+|-------|-----------|---------|
+| US-1.1–1.4 | Calendar connect, Meeting→Project assignment, bot self-identifying name + Member consent reminder, manual-discard cascade, manual transcript upload fallback | 11 |
+| US-1.5 | Scheduled GDPR retention/deletion sweep (added at the Phase 4 challenger gate) | 2 |
+| US-2.1–2.4 | Extraction, Approval Queue (approve/edit/reject/merge), Unowned Queue + Provisional Contacts, extraction-failure handling | 16 |
+| US-2.5 | Auto Mode — skip manual approval for internal, non-client-facing Action Items (added at the Phase 4 challenger gate) | 2 |
+| US-3.1–3.2 | Issue Brief drafting, DoR evaluation, Linear Issue creation, sync-failure retry | 9 |
+| US-5.1 | PR↔Issue link (native), Review Gate guard, auto-close on merge, `PRClosedWithoutMerge` re-queue | 4 |
+| US-0.1/0.2 | Seed owner user + realistic demo data across all of the above | 2 |
+
+**Total: 46 atomic commits**
+**Workaround:** no Cadenza scheduling yet — the owner manually sets the assignee on a Ready
+Issue in Linear itself (zero Cadenza code, C3 native); WF4 (Phase 2) removes this one manual step.
+
+**Acceptance criteria:** `DDD writes, PM challenges`
+
+**Domain criteria** `DDD`:
+- [x] An `ExtractedItem` with zero `evidence_segment_ids` is never created (X4) — kept, core
+  hallucination guardrail
+- [x] A `Meeting` with `consent_outcome = refused_discarded` has no `Transcript`, `Segment`, or
+  `ExtractionRun` — kept, GDPR-mandated
+- [x] `IssueReady` fires only when `dor_status = ready` **and** `tracker_issue_id` is assigned —
+  kept, prevents WF4 (and a human) from acting on an Issue that doesn't exist in Linear yet
+- [x] Every `PROpened` Issue reaches exactly one terminal WF5 state (`PRMerged` or
+  `PRClosedWithoutMerge`) — no Issue is left in permanent limbo — kept, this is the exact gap the
+  Phase 1 challenger gate found and closed
+- [x] `ExtractionRun.status = failed` is a visibly distinct Meeting state from `completed` with
+  zero items — kept, this is what US-2.4 exists to guarantee
+- [x] `ExtractedItem.status = merged_into_existing` always shares `extraction_run_id` with its
+  merge target — kept (**added at the Phase 4 challenger gate, WARNING #3:** already a §1.4
+  invariant protecting US-2.3, which ships in this phase, but previously missing from this list)
+- [x] `ClientContact.provisional = false` always has an `email` — kept (**added at the Phase 4
+  challenger gate, WARNING #3:** already a §1.4 invariant protecting US-2.2's Provisional-Contact
+  confirmation, which also ships in this phase)
+- [x] `Transcript`/`Segment` rows past `retention_days_transcripts` are hard-deleted by a
+  scheduled sweep, not left to accumulate indefinitely — kept, this is what US-1.5 exists to
+  guarantee (**added at the Phase 4 challenger gate, CRITICAL #1**)
+- [x] `approval_mode = auto` is only legal when `kind = action_item` **and**
+  `is_client_facing = false`; no `OutboundMessage` is ever auto-approved under any circumstance —
+  kept, this is what US-2.5 (Auto Mode) must never be allowed to weaken (**added at the Phase 4
+  challenger gate, CRITICAL #2**)
+- ~~`ExtractedItem.project_id` must always equal its Meeting's current `assignment_status` target,
+  enforced as an ongoing cross-aggregate consistency check~~ — **cut by the PM challenge below**
+
+**PM's challenges to the DDD criteria:** Cut the `project_id`-consistency invariant from an
+*ongoing* enforced check down to a *creation-time-only* one. MVP doesn't support reassigning an
+already-`assigned` Meeting to a different Project (Q-NB9 is still open, default assumption is
+"unsupported"), so there is no code path that could ever violate a stricter ongoing check — it
+would be invariant-shaped work defending against a mutation that can't happen yet. Keep the
+creation-time guarantee (cheap, already implied by how `project_id` is set); build the ongoing
+cross-aggregate check only if/when Q-NB9 is answered "reassignment is supported." Every other DDD
+criterion stood — all protect either X4's anti-hallucination guarantee, a GDPR obligation, or a
+dead-end this spec already paid to find and close; none of those are optional at Phase 1.
+
+**Business criteria** `PM`:
+- [x] The owner connects their Google Calendar and sees upcoming meetings offered for capture
+- [x] The owner assigns a meeting to a Project with a configured Playbook and the bot joins it
+  automatically, announcing consent
+- [x] A meeting participant refuses recording and the whole meeting is discarded, never partially
+  kept
+- [x] The owner reviews an extracted item with its evidence quote and approves/edits/rejects/
+  merges it in one action, from the Approval Queue
+- [x] The owner sees an agent-ready Linear Issue appear automatically from an approved Action
+  Item, with context/acceptance criteria/tests/branch name already filled in
+- [x] The Coding Agent (via Linear, manually assigned per Phase 1's workaround) opens a PR, and
+  the owner sees the Issue close itself automatically on merge, with no manual tracker step
+- [x] The owner uploads a manual transcript when the bot couldn't capture a meeting, and it flows
+  into the same Approval Queue as an automated capture (US-1.4) — **added at the Phase 4
+  challenger gate, WARNING #5:** the resilience stories shipping in this phase had no business
+  criterion verifying them before this gate
+- [x] The owner resolves an Unowned Queue item (an unrecognized speaker) by assigning it or
+  confirming a Provisional Contact, and it then proceeds to normal approval (US-2.2)
+- [x] The owner is notified when extraction fails on a captured meeting, distinctly from a
+  meeting that legitimately produced nothing, and can retry it (US-2.4)
+- [x] The owner is notified when an Issue Brief can't sync to Linear, with a visible retry action,
+  distinct from a normal `ready` brief (US-3.2)
+
+**Value delivered:**
+- **Business value:** Replaces the entire today's-status-quo chain (re-watch recording → write
+  notes → hand-write a Linear ticket → hope the agent/dev understands it → remember to close it)
+  with one approval pass per meeting.
+- **ROI metric:** K1 (meeting → Linear lead time) — baseline 24–72 h, target ≤ 1 h — is fully
+  achievable and fully measurable at the end of this phase alone, since WF4/WF6 don't gate it.
+
+---
+
+### Phase 2: Capacity-aware auto-delegation
+
+**Goal:** Ready Issues that are internal (not client-facing) and within the agent's concurrency
+limit are delegated automatically — the owner stops manually assigning every Issue in Linear.
+
+**Why this order:** P1, not P0 — Phase 1's manual-assignment workaround is fully viable (§4 Gap
+Summary), so this phase is a throughput improvement on an already-working spine, not a blocker
+for it. **Ordering against Phase 3 is a judgment call, not a derived fact — logged as Q-NB15
+(added at the Phase 4 challenger gate, WARNING #6):** WF4 and WF6 are tied at P1 with an equally
+viable workaround each; this phase ships first mainly because it's cheaper (6 vs. 13 commits) and
+lower-risk (purely internal, no client-facing blast radius if something's off). The counter-case
+is real: Cadenza's paying segment (agencies billing clients) arguably gets more direct value from
+WF6 closing the client-trust loop (K3/K4) than from this phase's owner-only convenience — if the
+requester weighs client-facing value higher than sequencing cost, Phase 2 and Phase 3 should swap.
+
+| Story | What ships | Commits |
+|-------|-----------|---------|
+| US-4.1 | Auto-delegate within capacity; client-facing Issues always route to Needs Your Call | 2 |
+| US-4.2 | Needs-Your-Call queue — resolve any blocked delegation with a reason | 1 + 3 |
+
+**Total: 6 atomic commits**
+**Workaround:** none needed going forward — this phase *removes* Phase 1's workaround.
+
+**Acceptance criteria:** `DDD writes, PM challenges`
+
+**Domain criteria** `DDD`:
+- [x] `Issue.delegated_at` is set at most once — concurrent auto- and manual-delegation attempts
+  on the same Issue never produce a double-assignment (idempotent, first-write-wins) — kept, this
+  is a real race the Cross-Story Impact Matrix found and mitigated
+- [x] An Issue whose source Action Item has `is_client_facing = true` is never auto-delegated,
+  regardless of available capacity — kept, this is the non-negotiable human-in-the-loop boundary
+  for client-visible work
+- [x] `delegation_blocked_reason` is always populated with a specific reason when it isn't `none`,
+  and is automatically re-evaluated on `PRMerged`/`PRClosedWithoutMerge` — kept, otherwise a
+  blocked Issue sits invisible until the owner happens to re-check it
+- [x] An Issue cannot be delegated to the Coding Agent while its Project has
+  `coding_agent_provisioned = false` — kept, prevents delegating into a Project that was never set
+  up for it
+- ~~A DB-level atomic increment guards the two-different-Issues-near-simultaneously capacity race
+  (Q-NB11)~~ — **cut by the PM challenge below**
+
+**PM's challenges to the DDD criteria:** Cut the atomic-increment guard for Q-NB11's
+two-different-Issues TOCTOU race. At MVP's actual configuration — `agent_slot_limit` defaulting
+to 1, single human + single agent — the window for two *different* Ready Issues to both read a
+stale count at the same instant is vanishingly small. "Self-correcting" here means specifically
+that the *next* capacity re-check (on the next `IssueReady`, `PRMerged`, or `PRClosedWithoutMerge`
+event) stops the count from drifting any further wrong — it does **not** mean an already-made
+over-delegation reverses itself; if it ever happens, the owner sees one extra Issue briefly
+assigned to the agent beyond its stated limit, not data corruption (**reworded at the Phase 4
+challenger gate, WARNING #4**, cross-referencing **Q-NB14**'s separate, still-unconfirmed finding
+that Cyrus's own Linear-Agent-SDK polling loop may self-throttle its own parallelism regardless —
+if that's confirmed true, this race may not even be reachable in practice). Building a DB-level
+atomic guard now is solving a v2-scale concurrency problem at v0 scale; revisit if/when
+`agent_slot_limit` ever exceeds 1 or Q-NB14 is answered "no, Cyrus doesn't self-throttle." Every
+other criterion stood — idempotent delegation, the client-facing gate, and the provisioning check
+all protect real invariants that fail silently (or unsafely) without them, at MVP's actual scale.
+
+**Business criteria** `PM`:
+- [x] The owner sees an internal Ready Issue delegated to the Coding Agent automatically, without
+  opening Linear to assign it
+- [x] The owner opens the Needs-Your-Call queue and sees every blocked Issue with its specific
+  reason, and resolves it (approve-delegate or assign a human) in one action
+
+**Value delivered:**
+- **Business value:** Removes the one remaining manual step in the capture→issue→delegate chain;
+  the owner's only remaining touch on an internal Ready Issue is reviewing its PR.
+- **ROI metric:** Time-to-delegation per internal Ready Issue goes from "whenever the owner next
+  opens Linear" to "immediate, within capacity" — direct input into K2 (agent no-rework rate)
+  having a clean, comparable sample instead of a schedule-confounded one.
+
+---
+
+### Phase 3: Client loop (minimal)
+
+**Goal:** The owner reviews and sends client-facing communication (question batches, meeting
+summaries, progress reports) from inside Cadenza instead of drafting it by hand, and can mark
+client replies as answered to close the loop.
+
+**Why this order:** P1, same reasoning as Phase 2 — a human manually drafting/sending client
+e-mail is today's status quo and remains fully viable without this phase (§4 Gap Summary); this
+phase is what makes K3/K4 fully measurable, not what unblocks K1. **See Q-NB15 (Phase 2's "Why
+this order"):** this phase is arguably the stronger candidate to ship *before* Phase 2 given who
+pays (agencies billing clients) — it's sequenced second here on cost/risk grounds, not because
+its business value is lower; swap the order if the requester weighs client-facing trust above
+sequencing cost.
+
+| Story | What ships | Commits |
+|-------|-----------|---------|
+| US-6.1 | Batch, review, approve, send Client Questions (Gmail draft default, direct-send opt-in) | 6 |
+| US-6.2 | Mark a Client Question answered — and reopen it if marked by mistake | 2 |
+| US-6.3 | Auto-drafted Meeting Summary review/send, including the same-day-duplicate case | 2 |
+| US-6.4 | Manually-triggered Progress Report generation, review, send | 3 |
+
+**Total: 13 atomic commits**
+**Workaround:** none needed going forward for the stories this phase ships; the four `docs-only`
+grounding risks in **Q-NB13** (Vexa announcement/refusal-detection/upload-ASR, Gmail bounce
+signal) are a pre-Phase-4-rollout spike concern, not a Phase 3 scope gap.
+
+**Acceptance criteria:** `DDD writes, PM challenges`
+
+**Domain criteria** `DDD`:
+- [x] No `OutboundMessage` is ever auto-approved, regardless of Auto Mode or channel — kept, X4's
+  non-negotiable human-in-the-loop guarantee for anything client-facing
+- [x] Every `OutboundMessage.recipient_contact_ids` entry has `provisional = false` (a real
+  e-mail) at creation time — creation is rejected otherwise, never silently skipped — kept,
+  prevents sending to (or silently dropping) an unresolved contact
+- [x] `ClientQuestionAnswered` and `ClientQuestionReopened` always set/clear `answered_at`
+  together, so K4 (computed live from current field state) is never stale after a correction —
+  kept, this is the exact CRITICAL fix from the Phase 2 challenger gate
+- [x] `OutboundMessage.delivery_status` must never read `sent` for a message that actually
+  bounced — kept, protects the integrity of what K4 is measuring; *how* a bounce is detected is a
+  separate, already-logged grounding risk (Q-NB13), not a reason to weaken the field's meaning
+- [x] Two `meeting_summary` drafts for the same Client on the same day both surface distinctly in
+  the Approval Queue — never silently auto-merged — kept, and free: no dedicated commit, since
+  it's the Approval Queue's existing per-item behavior applied to a new `kind`
+
+**PM's challenges to the DDD criteria:** All accepted. Every one of these protects either the
+non-negotiable approval gate (X4, the one rule this entire spec never bends) or the correctness
+of K3/K4 — the two metrics this phase exists to make measurable. There was nothing here shaped
+like premature defense against a mutation MVP doesn't support (contrast with Phase 1's cut); each
+criterion guards a real, currently-reachable code path.
+
+**Business criteria** `PM`:
+- [x] The owner reviews and sends a batch of client questions without drafting them from scratch
+- [x] A Client Contact replies by e-mail and the owner marks the question answered (or corrects a
+  mistaken mark) from the Client Comms page
+- [x] The owner reviews and sends an auto-drafted Meeting Summary, including when two meetings
+  with the same client happen the same day
+- [x] The owner triggers and sends a Progress Report for a Project on demand
+
+**Value delivered:**
+- **Business value:** Replaces "the owner manually drafts and sends client e-mail from memory"
+  with a reviewed, evidence-sourced draft for every client-facing communication, plus a durable
+  record of what was asked and answered.
+- **ROI metric:** K3 (PM hours saved/week, self-reported) and K4 (client questions closed ≤ 48 h)
+  both become fully measurable for the first time — Phases 1–2 can report K1/K2 without this
+  phase, but K3/K4 have no instrumentation at all until it ships.
+
+---
+
+### Phase 4 (v2, not phased): Project memory & stale commitments
+
+**Not scored, not committed to MVP.** WF7 is explicitly excluded from this rollout — §4 never
+gave it a commit estimate (blocked on **Q-NB6**: how a `Decision` with zero or several spawned
+Action Items ever becomes a "fulfilled" `Commitment`), and the semantic cross-meeting matcher
+(WF7 edge case 2) is independently flagged as a 5+ external-dependency effort once it is scoped.
+Listed here only so the rollout is honest about what MVP does *not* include, not to pretend a
+number for it.
+
+### Rollout Summary
+
+```
+Phase 1: Capture → Approve → Ready Issue → Merge (the spine)   46 commits   WF1, WF2, WF3, WF5
+Phase 2: Capacity-aware auto-delegation                         6 commits   WF4
+Phase 3: Client loop (minimal)                                 13 commits   WF6
+                                                                ---------
+                                                                65 atomic commits total (MVP)
+                                                                65 commits for production-ready (Phases 1–3)
+Phase 4 (v2, not phased): Project memory & stale commitments   not scored   WF7 — blocked on Q-NB6
+```
+
+#### Checklist
+- [x] Phases ordered by: business priority × gap score × blocker status
+- [x] Each phase delivers a complete, usable increment — no half-done workflows (Phase 1 ships
+  with a named manual workaround for what it defers, not a broken WF4/WF6)
+- [x] Workarounds documented for high-gap blockers (gap > 3) — Phase 1's manual-assignment
+  workaround for deferring WF4
+- [x] Total atomic commits estimated per phase `Architect`
+- [x] Acceptance criteria per phase: DDD wrote domain criteria, PM wrote business criteria via
+  the "what the owner would say" framing already established in Production Readiness `DDD + PM`
+- [x] PM challenged the DDD criteria — Phase 1's `project_id` ongoing-consistency check and Phase
+  2's atomic-increment guard were cut as premature for MVP's actual scale/scope; every other
+  criterion was accepted as protecting a real invariant `PM`
+- [x] Business value + ROI metric stated per phase — no artificial phases (K1 for Phase 1, K2's
+  clean signal for Phase 2, K3/K4 for Phase 3)
+- [x] No artificial phases — every MVP phase maps to one P0 or P1 workflow from §4's Gap Summary;
+  WF7 (P2, v2) is excluded rather than padded in
+- [x] Phase 4 challenger gate run (fresh subagent): 2 CRITICAL fixed inline (US-1.5 GDPR retention
+  sweep, US-2.5 Auto Mode — both stated non-negotiables that had reached zero commits/stories
+  anywhere upstream); 4 WARNING — fixed inline (missing Phase 1 AC entries, Q-NB11/Q-NB14
+  cross-reference reworded, missing Phase 1 resilience-story business criteria, Phase 2/3
+  ordering trade-off made explicit and logged as **Q-NB15**). Full findings in
+  `.ai/specs/app-spec-notes/challenger-phase4.md`. MVP total revised 64 → **68 atomic commits**
+- [x] **Post-confirmation correction during Phase 5's F1 feature spec:** US-1.3's consent
+  mechanism was redesigned after direct research against Vexa's actual API docs found no
+  announcement/refusal-detection capability — WF1 re-scored 16→13 (−3), MVP total **68 → 65**.
+  Per the two-level contract (handoff reference `references/handoff.md` §5), this is an App Spec
+  amendment triggered by a feature spec, dated and named in the Changelog, not a silent edit
 
 ---
 
@@ -1637,6 +2119,14 @@ _None._ Q15 confirmed below.
 | Q-NB5 | Defaults: Commitment staleness threshold (14 days?) and transcript retention (90 days, drafted above) | WF7 (v2), X1 | Requester | open |
 | Q-NB6 | How does a `Decision` with zero or several spawned `ActionItem`s ever become a "fulfilled" `Commitment`? (raised by the Phase 0 challenger gate) | WF7 (v2) domain model | Requester + Architect | open, deferred to WF7 scoping |
 | Q-NB7 | `ActionItem.is_client_facing` is reused by WF4 as the auto-delegation gate on top of its original Phase-0 role as the auto-approval gate — same field, two different safety concerns (disclosure vs. unsupervised execution). Fine for MVP's single-user scope; worth a dedicated field if the two ever need to diverge (e.g. an internal-but-security-sensitive item) | WF4, ActionItem (raised by the Phase-1 challenger gate) | Requester + Architect | open, revisit only if divergence is ever needed |
+| Q-NB8 | Can US-2.3 (merge-into-existing) be performed on an item still sitting in the Unowned Queue (owner/speaker unresolved)? US-2.2 explicitly blocks *approve* on an unresolved item but says nothing about *merge* — an unresolved item could vanish into `merged_into_existing` without ever being identified, quietly defeating the Unowned Queue's purpose | US-2.2, US-2.3 (raised by the Phase 2 challenger gate, WARNING #4) | Requester | open — recommend blocking merge the same as approve, pending confirmation |
+| Q-NB9 | Is reassigning an already-`assigned` Meeting to a different Project supported once extraction has started? `ExtractedItem.project_id` is denormalized — a reassignment after extraction would leave already-created items pointing at a stale Project | US-1.2, §1.4 `ExtractedItem.project_id` (raised by the Phase 2 challenger gate, WARNING #5) | Requester | open — MVP default assumption is reassignment is unsupported once a Meeting is `captured`, pending confirmation |
+| Q-NB10 | US-6.1's `direct_send` only models failure after Gmail accepts the send (bounce via `delivery_status`) — what happens when the send API call itself fails (expired OAuth token, quota, outage)? | US-6.1, §1.4 `OutboundMessage` (raised by the Phase 2 challenger gate, WARNING #6) | Requester | open — recommend the same `delivery_status = failed` value already in the schema covers this, with a distinct error message; needs confirmation it's not conflated with a bounce in the UI |
+| Q-NB11 | Two different Ready Issues becoming eligible for auto-delegation near-simultaneously could both read a stale `open_delegated_issue_count` and both pass the capacity gate (a TOCTOU race distinct from the US-4.1/US-4.2 double-delegation race already mitigated) | US-4.1, §1.4 `CapacityPlan` (raised by the Phase 2 challenger gate, WARNING #8) | Requester + Architect | open — low-probability at MVP's single-agent-slot scale; recommend a DB-level atomic increment if it ever surfaces in practice, not pre-built speculatively |
+| Q-NB12 | Can a participant revoke consent mid-meeting after initial silence (implied consent) or an earlier explicit grant? US-1.3 only models the initial announcement and a late joiner, not a later objection | US-1.3, §1.4 `Meeting.consent_outcome` (raised by the Phase 2 challenger gate, WARNING #10) | Requester | open — legal/product nuance beyond pure modeling; recommend treating any later explicit objection the same as an initial refusal (stop + discard) until told otherwise |
+| Q-NB13 | **Consolidated `docs-only` grounding risks — 3 of 4 now resolved.** (1) Can Vexa's join-announcement wording be configured? **RESOLVED, confirmed no such mechanism exists.** Two rounds of research against Vexa's actual API docs (`docs.vexa.ai/bot-overview`, `/api/bots`, `/concepts`, `/how-to/send-a-bot`, `/user_api_guide`, the GitHub README, and `/security-compliance`) while writing the Meeting Capture & Consent feature spec found: chat-send is explicitly "**Not implemented** — no bot-command (send) backend in the 0.12 core"; the TTS `speak` endpoint "return[s] `404`" in the open-core stack; no participant-join/leave or chat-message event stream exists for Google Meet (chat-as-transcript exists only for Jitsi); and the security/compliance page never mentions consent, disclosure, or GDPR at all. §0/§3/§4/§1.4/§5 US-1.3 redesigned around this: the Member discloses recording verbally themselves (prompted by a Cadenza reminder), the bot's only passive notice is its `bot_name` display label. (2) Does Vexa expose a per-participant refusal signal? **RESOLVED, same evidence — no.** Refusal is now the Member's own manual "discard this meeting" action, not an automated detection; `RecordingConsent` was redesigned from a per-participant log to one Member-reported row per Meeting. (3) Is Vexa's capture bot-join-only? **RESOLVED, confirmed bot-join-only** — moot anyway since the manual-upload fallback is text-only. (4) Does Gmail expose any delivery/bounce signal beyond watching the mailbox for a DSN (WF6/US-6.1, C8)? **Still open**, not yet researched | §0 (C1), §3 WF1, §4 WF1 gap rows, §1.4 `RecordingConsent`/`Meeting.consent_outcome`, §5 US-1.3 — all amended; §4 WF6 (item 4, untouched) | Requester/Architect for item 4 only | open (1 of 4) — items 1–3 closed by direct documentation research, not a generic claim; the WF1 net effect was a **−3 commit** re-score (16→13), not a cost increase, since the redesign replaced an unbuildable automated mechanism with a cheaper Member-mediated one |
+| Q-NB15 | **Phase 2/Phase 3 rollout order is a PM judgment call, not a derived fact (raised at the Phase 4 challenger gate):** §7 ships WF4 (internal auto-delegation) before WF6 (client loop) on cost/risk grounds (6 vs. 13 commits, no client-facing blast radius) even though WF6 arguably serves the paying segment's client-trust argument more directly. Confirm the order, or swap Phase 2 and Phase 3 | §7 Phase 2/Phase 3 "Why this order" | Requester | open — not blocking Phase 5 handoff; affects which feature briefs `om-spec-writing` receives first, not the MVP's content |
+| Q-NB14 | **Architect checkpoint #2 spike candidates (not confirmed, not blocking):** (1) could Linear's native Triage inbox absorb the Action-Item slice of the Approval Queue UI, shrinking §4 WF2's largest UI line item (US-2.1–2.3); (2) could the Needs-Your-Call Queue's "blocked + why" half be a Linear label/filtered view instead of a dedicated page (US-4.2); (3) does Vexa/Attendee already correlate diarized speakers to calendar participant e-mails, shrinking Speaker Mapping (WF2); (4) does Cyrus's own Linear-Agent-SDK polling loop already self-throttle, making WF4's persisted concurrency count-check (US-4.1) redundant beyond a `daily_review_capacity` gate | §4 WF2/WF4 rows, §6 ladder walk (raised by architect checkpoint #2) | Architect, pre-Phase-4 spike | open — same category as Q-NB13 (vendor-capability claims, not domain decisions); none confirmed, none blocking; full reasoning in `.ai/specs/app-spec-notes/architect-checkpoint2.md` |
 
 ### Resolved
 
@@ -1673,12 +2163,12 @@ _None._ Q15 confirmed below.
 
 | Workflow | Deployable | Blocker | What the owner would say |
 |----------|-----------|---------|---------------------------|
-| WF1 | **Yes** | None structural. Two `docs-only` risks (Vexa's announcement API, refusal-detection) must ground in Phase 3 or the scope narrows further, not break | "The bot joined, recorded with consent, and I got a transcript — or a clear reason it didn't happen." |
-| WF2 | **Yes** | None | "My meeting notes were already triaged into a queue within minutes, each one showing exactly what was said." |
+| WF1 | **Yes** | None structural. The two Vexa `docs-only` risks are **resolved**: direct research against Vexa's open-core API docs during the F1 feature spec confirmed no announcement/refusal-detection capability exists, so consent is now Member-mediated (verbal disclosure + a manual discard action) rather than a bot wrapper — this is cheaper, not riskier, than the original design, since it no longer depends on an unconfirmed vendor feature. The GDPR scheduled retention sweep (US-1.5) now has a named story and gap-matrix row — fixed at the Phase 4 challenger gate, where it surfaced as a stated non-negotiable with zero commits anywhere | "The bot joined with a clear 'recording' name, I announced it myself like I always should have, and I got a transcript — or a clear reason it didn't happen. And I know my clients' recordings actually get deleted on schedule, not just in theory." |
+| WF2 | **Yes** | None — extraction failure now has a named owning story (US-2.4) and gap-matrix row, closing the "silent zero-item meeting" risk flagged since Phase 1. Auto Mode (US-2.5) likewise now has a named story and gap-matrix row — same Phase 4 finding as WF1's retention sweep | "My meeting notes were already triaged into a queue within minutes, each one showing exactly what was said — and if extraction ever fails, I'm told, not left guessing. My purely internal notes-to-self don't even need my approval if I've turned that on." |
 | WF3 | **Yes**, with one precondition | A Project needs a configured Playbook before its first meeting is assigned (onboarding step, not a runtime blocker) | "The Linear task already had acceptance criteria and a branch name — I didn't write any of it." |
 | WF4 | **Yes** (right-sized to a concurrency gate) | None | "The agent picked up the next task itself; when it couldn't, I knew exactly why." |
 | WF5 | **Yes** | `ci_plus_agent_reviewer` is domain-blocked until that capability ships (intentional — prevents the WF5 deadlock, not a gap) | "I reviewed and merged the PR, and the task closed itself." |
-| WF6 | **Yes**, minimal | Answer-tracking is manual by design (Q12ii); not a blocker, a stated MVP boundary | "The client got a summary and my questions, and I knew who still owed me an answer." |
+| WF6 | **Yes**, minimal | Answer-tracking is manual by design (Q12ii); not a blocker, a stated MVP boundary. Meeting Summary and Progress Report now have owning stories (US-6.3/US-6.4) and gap-matrix rows — previously only the Client Question batch was storied | "The client got a summary, a progress report when I asked for one, and my questions — and I knew who still owed me an answer." |
 | WF7 | **No — not this phase** | Entire workflow is v2 by design; `Decision`-fulfillment path (Q-NB6) must resolve before it can even be scoped | n/a |
 
 #### Checklist
@@ -1700,7 +2190,163 @@ findings in `.ai/specs/app-spec-notes/challenger-phase1.md`); gap matrix archite
 full findings in `.ai/specs/app-spec-notes/architect-checkpoint1.md`). One new non-blocking
 question logged (Q-NB7). MVP total: ≈ 57 atomic commits across WF1–WF6.
 
-Next: Phase 2 — user stories (persona + action + measurable outcome, happy/alternate/failure
-paths) → cross-story impact matrix → challenger → Phase 3 platform mapping + gap matrix #2 +
-architect checkpoint #2 →
-Phase 4 phasing & acceptance criteria → Phase 5 confirm + handoff.
+Phase 2 (§5 User Stories, Cross-Story Impact Matrix, §6 User Story Gap Analysis): **done.**
+25 stories written across WF1–WF7 plus 2 default/demo stories, each with happy/alternate/failure
+paths and an identity checkpoint. Challenger-gated (fresh subagent, scope limited to §1.3/§1.4
+context + §5 + the matrix): **3 CRITICAL, fixed inline** — US-6.2's answer-correction now fires
+`ClientQuestionReopened` so K4 and the (v2) `Commitment.fulfilled` flag don't go stale after a
+correction; US-2.4 closes WF2's previously-unstoried extraction-failure risk; US-6.3/US-6.4 give
+the Meeting Summary and Progress Report `OutboundMessage` kinds the stories (and gap-matrix rows)
+they never had despite existing in the domain model since Phase 0. 2 of 7 WARNINGs fixed inline
+(a missing matrix row for the US-3.2↔US-4.1 stale-precondition interaction; failure paths added to
+the previously happy-path-only US-0.1/US-0.2 demo-seed stories); the remaining 5 WARNINGs logged
+as non-blocking Open Questions (Q-NB8–Q-NB12, §10) rather than resolved by invention. Full findings
+in `.ai/specs/app-spec-notes/challenger-phase2.md`. The two new/expanded gap-matrix rows pushed
+the MVP total from ≈57 to **≈64 atomic commits** (WF2 +2, WF6 +3, seed/demo +2).
+
+Phase 3 (§6 User Story Gap Analysis — capability-ladder mapping, gap matrix #2, architect
+checkpoint #2): **done.** Every one of the ~25 stories in §5 walked through the 5-rung capability
+ladder from §0 (existing feature → config → extension point → Cadenza orchestration → new domain
+code), stopping at the first match; no `platform.repo` is configured (Cadenza integrates external
+SaaS/OSS, not a host framework — Q8), so nothing could be grounded against a validated checkout —
+every mapping stays `docs-only` exactly as in §0/§4, consolidated as **Q-NB13** rather than
+re-stated per row. The ladder walk re-confirmed Phase 1/checkpoint-1's scoring rather than finding
+a new re-scoring opportunity — MVP total unchanged at ≈64 commits. Architect checkpoint #2 (fresh
+subagent, App Spec + §0 catalog only): 3 unconfirmed "missed capability" candidates (strongest:
+Linear's native Triage inbox might absorb part of the Approval Queue UI) and 2 unconfirmed
+"overengineered" candidates (strongest: Cyrus's own polling loop might make WF4's concurrency
+count partly redundant) — none blocking, consolidated as **Q-NB14**. Full findings in
+`.ai/specs/app-spec-notes/architect-checkpoint2.md`.
+
+Phase 4 (§7 Phasing & Rollout): **done.** Three MVP rollout phases defined — Phase 1 "the spine"
+(WF1+WF2+WF3+WF5, the one chain with no practical workaround), Phase 2 (WF4, auto-delegation,
+a cheap fast-follow), Phase 3 (WF6, client loop) — plus WF7 visibly deferred as a v2, not-phased,
+not-scored Phase 4(v2). Acceptance criteria written by role reversal per phase (DDD invariants,
+PM challenge/cut) and challenger-gated (fresh subagent): **2 CRITICAL, fixed inline** — two
+stated MVP non-negotiables (the GDPR scheduled retention/deletion sweep, and Auto Mode
+auto-approval) had reached zero commits, no story, and no gap-matrix row anywhere upstream
+despite being fully specified in the domain model since Phase 0; both got new stories (US-1.5,
+US-2.5), new gap-matrix lines, and a place in Phase 1. 4 WARNINGs, all fixed inline (two missing
+Phase 1 AC entries restored; the Q-NB11 PM-cut reasoning reworded and cross-referenced to Q-NB14;
+Phase 1's resilience-story business criteria added; the Phase 2/Phase 3 rollout-order trade-off
+made explicit and logged as **Q-NB15**, since it's a judgment call the requester may want to
+override, not a defect). Full findings in `.ai/specs/app-spec-notes/challenger-phase4.md`. MVP
+total revised 64 → **≈68 atomic commits** (WF1 +2, WF2 +2).
+
+Phase 5 (confirm + hand off): **done.** The requester confirmed the App Spec on 2026-12-06
+("Działaj sam" — proceed independently rather than reviewing the full document first). Decomposed
+into 7 feature briefs in §7 rollout order (full table in the Changelog below), each written to
+`.ai/specs/briefs/`. `om-spec-writing` is invoked one feature at a time, starting with Feature 1
+(Meeting Capture & Consent) — see the Changelog for status per feature as specs land.
+
+---
+
+## Changelog
+
+### 2026-12-06 — WF1 consent mechanism redesigned after direct Vexa API research
+
+A follow-up to the entry below, at the requester's instruction to check Vexa's documentation
+more thoroughly rather than rely on a generic web search. Direct fetches of Vexa's actual API
+reference pages (`docs.vexa.ai/bot-overview`, `/api/bots`, `/concepts`, `/how-to/send-a-bot`,
+`/user_api_guide`, the GitHub README, and `/security-compliance`) confirm, with specific quoted
+text: chat-send is "**Not implemented** — no bot-command (send) backend in the 0.12 core"; the
+TTS `speak` endpoint "return[s] `404`" in the open-core stack; there is no participant-join/leave
+or chat-message event stream for Google Meet (chat only reaches the API as a transcript segment,
+and only on Jitsi); and the security/compliance page never mentions consent, disclosure, or GDPR.
+
+**Conclusion: Vexa has no capability, documented or hidden-but-planned, to announce recording or
+detect a refusal inside a meeting.** This was the original assumption behind §0 C1, §3 WF1, §4's
+"Bot joins, announces consent" / "Per-participant consent capture" rows, §1.4's
+per-participant `RecordingConsent` entity, and §5 US-1.3 — all now amended:
+
+- **§0 C1:** no longer claims a consent/announcement capability for Vexa.
+- **§3 WF1 journey + edge case 3:** the Member discloses recording verbally themselves (prompted
+  by a Cadenza reminder); an objection is handled by the Member manually clicking "discard this
+  meeting" — never an automated bot-side detection.
+- **§1.4 `RecordingConsent`:** redesigned from a per-participant response log (which had nothing
+  to populate it from) to one Member-reported row per Meeting (`announcement_method`,
+  `objection_reported`, `objection_reported_by/at`, `objection_note`).
+- **§4 WF1 gap matrix:** "Bot joins, announces consent" (2) + "Per-participant consent capture"
+  (2) replaced by "Bot joins with a self-identifying name + Member reminder" (1); "Discard-on-
+  refusal cascade" renamed "Discard-on-manual-objection cascade" (unchanged cost, 2). **Net −3
+  commits.**
+- **§5 US-1.3:** rewritten — the owner, not the participant, is now the story's primary actor.
+- **§6 ladder walk:** US-1.3's row updated; the Phase-3 revised total gets a third supersession
+  note.
+- **§7 Phase 1 / Rollout Summary:** commit counts updated throughout.
+- **§10 Q-NB13:** items 1–3 marked resolved by direct documentation research (not a vendor claim
+  or a generic search); only item 4 (Gmail bounce detection) remains open.
+
+**MVP total: 68 → 65 atomic commits.** This is a correction found cheaper, not more expensive,
+than originally scoped — the redesigned mechanism needs less new code than the unbuildable one it
+replaces, precisely because it stops trying to wrap a vendor capability that doesn't exist.
+
+### 2026-12-06 — Stale gap-matrix row fixed while writing the F1 feature spec
+
+While writing the Meeting Capture & Consent feature spec (`om-spec-writing`, Phase 5), a live web
+search against Vexa's public API docs (`docs.vexa.ai`) confirmed Vexa is live-join-only (no
+file-upload transcription endpoint) and found §4 WF1's "Manual upload fallback" row still showed
+its **pre**-architect-checkpoint-#1 estimate (4 commits, "new + external ASR") even though
+checkpoint #1 had already decided MVP accepts a **text**-only upload (1 commit, no ASR) — a
+display bug no challenger gate had caught since the row's number was never re-synced with the
+decision. Fixed: row corrected to 1 commit; WF1's stated total (16) was already computed assuming
+the correct value, so no total changes anywhere else. Q-NB13 updated: item 3 (bot-join-only vs.
+upload diarization) is now **resolved**; items 1 and 2 (announcement configurability,
+refusal-detection) remain open — the same search found no documented Vexa consent/chat mechanism
+at all, which if it holds up under a direct look at Vexa's own API reference (not a generic web
+search) pushes US-1.3 toward a fully bespoke in-meeting announcement built on whatever generic
+bot-chat capability Vexa exposes, not a vendor-native consent feature.
+
+### 2026-12-06 — F1's feature spec split into 3 specs at review
+
+While writing F1's feature spec, a fresh-context review (required by `om-spec-writing`'s own
+scope-cohesion rule — "an author cannot adversarially re-read their own spec") found that F1's
+own Phasing section admitted US-1.4 (manual upload) and US-1.5 (retention sweep) each pass the
+"would it function without the others?" test, and neither has anything to do with consent, the
+spec's actual subject. Split into three specs, all landing in `.ai/specs/`:
+
+- `2026-12-06-cadenza-meeting-capture-consent.md` — US-1.1–1.3 (calendar, assignment, bot
+  capture + the redesigned consent mechanism)
+- `2026-12-06-cadenza-manual-transcript-upload.md` — US-1.4, `Extends:` the above for schema
+- `2026-12-06-cadenza-transcript-retention-sweep.md` — US-1.5, `Extends:` the above for schema
+
+This does not change F1's atomic-commit total or its place in §7 Phase 1 — it only changes how
+many spec *documents* that one App-Spec-level feature produced. The App Spec's own feature cut
+(F1–F7) is a planning-level grouping; `om-spec-writing`'s scope-cohesion rule operates one level
+down and can subdivide further without re-opening Phase 5's decomposition.
+
+### 2026-12-06 — App Spec confirmed; decomposed into 7 feature briefs
+
+The requester confirmed the App Spec (Phases 0–4 complete, 4 challenger gates + 2 architect
+checkpoints, all CRITICAL findings fixed inline, Q1–Q15 resolved, Q-NB7–Q-NB15 logged
+non-blocking). Cut into 7 independently-deployable features along §7's 3 rollout phases, each
+tested against "would it function without the others?": WF6's four stories (US-6.1–6.4) stayed
+one feature rather than splitting, since US-6.3/US-6.4 both depend on the `OutboundMessage`
+approval/channel mechanism US-6.1 builds — splitting them would leave half a feature unable to
+ship standalone.
+
+| Feature | Phase | Draws on | Gap (atomic commits) | Brief |
+|---|---|---|---|---|
+| F1 — Meeting Capture & Consent | 1 | WF1, US-1.1–1.5, §1.4 `Meeting`/`Transcript`/`Segment`/`RecordingConsent`, §3.5 Meetings list | 13 (was 16 — re-scored during this feature's own spec, see Changelog) | `.ai/specs/briefs/2026-12-06-cadenza-meeting-capture-consent.md` |
+| F2 — Extraction & Approval Queue | 1 | WF2, US-2.1–2.5, §1.4 `ExtractionRun`/`ExtractedItem`/`SpeakerMapping`, §3.5 Approval Queue | 18 | `.ai/specs/briefs/2026-12-06-cadenza-extraction-approval-queue.md` |
+| F3 — Agent-Ready Issue Creation | 1 | WF3, US-3.1–3.2, §1.4 `IssueBrief`/`Playbook`, §4.5 Issue Authoring module | 9 | `.ai/specs/briefs/2026-12-06-cadenza-agent-ready-issue-creation.md` |
+| F4 — PR Loop to Gated Merge | 1 | WF5, US-5.1, §1.4 `Issue` PR fields, native C4/C7 | 4 | `.ai/specs/briefs/2026-12-06-cadenza-pr-loop-gated-merge.md` |
+| F5 — Seed & Demo Data | 1 | US-0.1/0.2, spans all Phase 1 entities | 2 | `.ai/specs/briefs/2026-12-06-cadenza-seed-demo-data.md` |
+| F6 — Capacity-Aware Auto-Delegation | 2 | WF4, US-4.1–4.2, §1.4 `CapacityPlan` | 6 | `.ai/specs/briefs/2026-12-06-cadenza-capacity-aware-delegation.md` |
+| F7 — Client Communications Loop | 3 | WF6, US-6.1–6.4, §1.4 `OutboundMessage` | 13 | `.ai/specs/briefs/2026-12-06-cadenza-client-communications-loop.md` |
+
+**Order within Phase 1:** F1 → F2 → F3 → F4 → F5. F5 ships last in the phase since its demo-data
+success criteria (US-0.2) need entities from F1–F4 to be meaningful, even though its own cost is
+trivial and it could ship earlier for a thinner demo if sequencing pressure demands it.
+
+| Feature | Spec status |
+|---|---|
+| F1a — Meeting Capture & Consent (US-1.1–1.3) | written: `.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md` |
+| F1b — Manual Transcript Upload (US-1.4) | written: `.ai/specs/2026-12-06-cadenza-manual-transcript-upload.md` |
+| F1c — Transcript & Recording Retention Sweep (US-1.5) | written: `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md` |
+| F2 | next |
+| F3 | waiting |
+| F4 | waiting |
+| F5 | waiting |
+| F6 | waiting |
+| F7 | waiting |
