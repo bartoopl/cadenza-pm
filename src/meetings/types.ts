@@ -83,8 +83,11 @@ export interface Segment {
   source: SegmentSource;
 }
 
-export type AuditEvent = "meeting_discarded";
-export type AuditReasonCode = "owner_reported_objection";
+// "retention_expired" / "retention_window_expired" are added by F1c (see
+// .ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md) — RetentionSweepService's
+// time-triggered counterpart to ConsentService's owner-triggered "meeting_discarded".
+export type AuditEvent = "meeting_discarded" | "retention_expired";
+export type AuditReasonCode = "owner_reported_objection" | "retention_window_expired";
 
 /**
  * Metadata-only by type: there is deliberately no field here that could hold

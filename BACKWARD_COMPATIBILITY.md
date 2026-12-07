@@ -45,6 +45,42 @@ This section's policy applies from here on:
   feature spec's Risks section. Any schema change widening this table is a
   breaking change to a GDPR-sensitive guarantee, not just a column add.
 
+`migrations/1796629608673_retention-sweep.sql` (Transcript & Recording
+Retention Sweep, F1c) widens `audit_log_entry.event` and `.reason_code`'s
+`CHECK` constraints to add `retention_expired` /
+`retention_window_expired` alongside the existing values — no column added,
+so the GDPR invariant above still holds.
+
+`migrations/1796639653596_workspace-member-project-foundation.sql` is
+unspecced foundational scaffolding, not a feature-spec implementation: it
+adds `workspace`, `member`, and `project` (the App Spec's
+`.ai/specs/2026-12-06-app-spec-cadenza.md` §1.4 Domain Model defines all
+three; no shipped or specced feature created them until now, and every
+remaining spec assumes they exist), trimmed to the minimal subset other
+specs need — see the migration's own comment for exactly which App Spec
+fields were dropped and why. No row is seeded; Seed & Demo Data
+(`.ai/specs/2026-12-06-cadenza-seed-demo-data.md`) owns creating the first
+`workspace` row.
+
+`meeting.project_id` deliberately stays a bare `uuid` with no foreign key
+even though `project` now exists. An earlier version of this migration did
+add `FOREIGN KEY (project_id) REFERENCES project (id)`, reasoned as safe
+because the column is nullable and there is no production deployment yet
+to orphan. That reasoning missed the real failure mode: it's not about
+orphaning *existing* rows, it's that nothing in this codebase creates a
+real `project` row at all yet — `MeetingService.assignMeeting`
+(`src/meetings/meeting.service.ts`) writes `meeting.project_id` after
+checking only the `src/meetings/playbook-lookup.ts` stand-in, never a real
+table lookup. Verified live against real Postgres: adding the FK broke
+every already-shipped `AssignMeeting` call (F1a) with a foreign-key
+violation, surfaced as an unhelpful generic `500` — invisible to the
+existing test suite because the hermetic pg-mem harness
+(`src/meetings/test-support/pg-mem-pool.ts`) doesn't enforce it. Add this
+constraint in a later migration once Project/Playbook Setup (or whatever
+ships Project CRUD first) actually creates rows — and backfill
+`AssignMeeting`'s playbook-lookup stand-in into a real Project check at the
+same time.
+
 ## Configuration contract (environment variables)
 
 | Variable | Defined in | Breaking change is... | Required path |
@@ -55,6 +91,7 @@ This section's policy applies from here on:
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | `.env.example` | Same as above | Same as above |
 | `LINEAR_API_KEY` | `.env.example` | Same as above | Same as above |
 | `LLM_PROVIDER`, `ANTHROPIC_API_KEY` | `.env.example` | Same as above | Same as above |
+| `RETENTION_DAYS_TRANSCRIPTS` | `src/config.ts`, `.env.example` | Changing what "unset" means (it must stay fail-safe/no-op, never default to a number) or changing the unit | Scope reduction, not the spec's final shape: this is a global stand-in for the App Spec's per-Workspace `retention_days_transcripts` until a Workspace table exists (see `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md`); replacing it with a per-Workspace lookup is the expected follow-up, not a breaking change to flag here |
 
 A deployed instance's `.env` is operator-owned and not in version control;
 renaming or removing a variable without a deprecation note strands existing

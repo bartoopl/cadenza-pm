@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { withTransaction, type PoolLike } from "../db.js";
 import { DiscardNotAllowedError, MeetingNotFoundError } from "./meeting.service.js";
 import type { MeetingBotAdapter } from "./meeting-bot-adapter.js";
+import { TranscriptDeletionService } from "./transcript-deletion.service.js";
 import { IN_FLIGHT_BOT_STATUSES, mapMeetingRow, type Meeting } from "./types.js";
 
 export interface DiscardMeetingInput {
@@ -14,9 +15,13 @@ export interface DiscardMeetingInput {
  * discard, hard-delete Transcript/Segment rows and write
  * `Meeting.consent_outcome` + `RecordingConsent.objection_*` atomically in
  * one transaction, plus a metadata-only AuditLogEntry that NEVER carries
- * `Segment.text` or `objection_note` — see the spec's Risks section.
+ * `Segment.text` or `objection_note` — see the spec's Risks section. The
+ * hard-delete + audit write itself is `TranscriptDeletionService`, shared
+ * with `RetentionSweepService` (F1c).
  */
 export class ConsentService {
+  private readonly deletionService = new TranscriptDeletionService();
+
   constructor(
     private readonly db: PoolLike,
     private readonly botAdapter: MeetingBotAdapter,
@@ -32,11 +37,12 @@ export class ConsentService {
         throw new DiscardNotAllowedError(current.botStatus);
       }
 
-      await client.query(
-        "DELETE FROM segment WHERE transcript_id IN (SELECT id FROM transcript WHERE meeting_id = $1)",
-        [meetingId],
-      );
-      await client.query("DELETE FROM transcript WHERE meeting_id = $1", [meetingId]);
+      await this.deletionService.deleteForMeeting(client, {
+        meetingId,
+        event: "meeting_discarded",
+        reasonCode: "owner_reported_objection",
+        occurredAt: now,
+      });
 
       const consentId = randomUUID();
       await client.query(
@@ -60,15 +66,6 @@ export class ConsentService {
            updated_at = now()
          WHERE id = $1 RETURNING *`,
         [meetingId, now],
-      );
-
-      // Metadata only: meeting_id, event, timestamps, reason_code. Never
-      // Segment.text or input.note — see class docstring.
-      const auditId = randomUUID();
-      await client.query(
-        `INSERT INTO audit_log_entry (id, meeting_id, event, occurred_at, reason_code)
-         VALUES ($1, $2, 'meeting_discarded', $3, 'owner_reported_objection')`,
-        [auditId, meetingId, now],
       );
 
       return mapMeetingRow(updatedMeeting.rows[0] as never);
