@@ -15,9 +15,12 @@ Review skills check changes against this file.
 | `POST /meetings/:id/assign` | Body `{ projectId }` → `200 Meeting`; `404` unknown meeting; `422` Project has no Playbook | Changing status codes or the `Meeting` shape | Same as above |
 | `POST /meetings/:id/ignore` | `200 Meeting`; `404` unknown meeting | Changing status codes or the `Meeting` shape | Same as above |
 | `POST /meetings/:id/discard` | Body `{ reportedBy, note? }` → `200 Meeting`; `404` unknown meeting; `409` when `bot_status` isn't `joining`/`in_lobby`/`recording` | Changing status codes or the `Meeting` shape | Same as above |
+| `POST /meetings/:id/transcript` | Body `{ contentBase64, projectId? }` → `200 { transcript: Transcript, outcome: "created" \| "replaced" }`; `400` empty/binary file or malformed input; `404` unknown meeting; `422` Meeting unassigned with no/invalid `projectId`, or the given Project has no Playbook | Changing status codes or the response shape | Same as above |
 
 These four implement the Meeting Capture & Consent feature's API Contracts
-(`.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md`). As further
+(`.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md`). The transcript
+upload route implements Manual Transcript Upload's API Contracts
+(`.ai/specs/2026-12-06-cadenza-manual-transcript-upload.md`). As further
 feature specs under `.ai/specs/` land, each new route or response-shape
 change gets its own row here.
 

@@ -175,4 +175,104 @@ describe("Meeting Capture & Consent API", () => {
     });
     expect(res.status).toBe(409);
   });
+
+  it("UploadTranscript: POST /meetings/:id/transcript creates a Transcript for an assigned Meeting", async () => {
+    const meetingId = await seedMeeting("scheduled", "assigned");
+    const content = Buffer.from("Alice: Hello everyone", "utf8").toString("base64");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentBase64: content }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { outcome: string; transcript: { qualityFlag: string } };
+    expect(body.outcome).toBe("created");
+    expect(body.transcript.qualityFlag).toBe("none");
+  });
+
+  it("UploadTranscript: a second upload for the same Meeting responds with outcome 'replaced'", async () => {
+    const meetingId = await seedMeeting("scheduled", "assigned");
+    const upload = (content: string) =>
+      fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ contentBase64: Buffer.from(content, "utf8").toString("base64") }),
+      });
+
+    const first = await upload("First upload");
+    expect(((await first.json()) as { outcome: string }).outcome).toBe("created");
+
+    const second = await upload("Second upload");
+    expect(second.status).toBe(200);
+    const body = (await second.json()) as { outcome: string };
+    expect(body.outcome).toBe("replaced");
+  });
+
+  it("UploadTranscript: responds 422 for an unassigned Meeting with no projectId", async () => {
+    const meetingId = await seedMeeting("scheduled", "unassigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentBase64: Buffer.from("Hello", "utf8").toString("base64") }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("UploadTranscript: responds 422 for an unassigned Meeting whose Project has no Playbook", async () => {
+    const meetingId = await seedMeeting("scheduled", "unassigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contentBase64: Buffer.from("Hello", "utf8").toString("base64"),
+        projectId: PROJECT_WITHOUT_PLAYBOOK_ID,
+      }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("UploadTranscript: commits assignment and Transcript together for an unassigned Meeting with a valid Project", async () => {
+    const meetingId = await seedMeeting("scheduled", "unassigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contentBase64: Buffer.from("Hello", "utf8").toString("base64"),
+        projectId: PROJECT_WITH_PLAYBOOK_ID,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { outcome: string };
+    expect(body.outcome).toBe("created");
+  });
+
+  it("UploadTranscript: responds 400 for an empty file", async () => {
+    const meetingId = await seedMeeting("scheduled", "assigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentBase64: "" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("UploadTranscript: responds 400 for a binary file", async () => {
+    const meetingId = await seedMeeting("scheduled", "assigned");
+    const binary = Buffer.from([0x00, 0xff, 0xfe, 0x00, 0x89, 0x50, 0x4e, 0x47]).toString("base64");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentBase64: binary }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("UploadTranscript: responds 404 for an unknown Meeting", async () => {
+    const res = await fetch(`${baseUrl}/meetings/${randomUUID()}/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentBase64: Buffer.from("Hello", "utf8").toString("base64") }),
+    });
+    expect(res.status).toBe(404);
+  });
 });
