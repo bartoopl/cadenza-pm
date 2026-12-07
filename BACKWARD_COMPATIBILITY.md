@@ -81,6 +81,49 @@ ships Project CRUD first) actually creates rows — and backfill
 `AssignMeeting`'s playbook-lookup stand-in into a real Project check at the
 same time.
 
+`migrations/1796657163640_extraction-approval-queue.sql` (Extraction &
+Approval Queue, F2 Phase 1a —
+`.ai/specs/2026-12-06-cadenza-extraction-approval-queue.md`) adds `client`,
+`client_contact`, `speaker_mapping`, `extraction_run`, `extracted_item`,
+`extracted_item_evidence`, `action_item`, `client_question`, `risk`, and
+`decision_spawned_action_item`. This phase only builds the extraction
+pipeline (`src/extraction/extraction.service.ts`) — the Approval Queue API/
+UI (ReviewItem, ResolveUnowned, merge, ReopenItem, RetryExtraction,
+SetAutoMode) and Phase 2 Auto Mode are not built yet, so every row this
+phase writes has `status = 'pending_approval'`, `approval_mode = 'manual'`,
+and `approved_by`/`approved_at`/`merged_into_item_id` all `NULL`; the
+columns/`CHECK` constraints still model the feature's full target shape so
+a later phase doesn't need a schema change. Three scope-bridging decisions,
+same spirit as the gaps already documented above:
+
+- `extracted_item.project_id` has no foreign key, for the identical reason
+  `meeting.project_id` has none above — it is denormalized straight from
+  `Meeting.project_id`, which itself may not reference a real `project` row.
+- `speaker_mapping.confirmed_by`/`confirmed_at` are nullable even though the
+  spec's Data Model marks both required: Phase 1a only ever creates
+  `SpeakerMapping` rows automatically during extraction — there is no human
+  in the loop yet to populate them (that's the Approval Queue UI, not built
+  by this migration).
+- Every auto-created Provisional `client_contact` is filed under one
+  lazily-created `client` row per Workspace named `'Unknown'`, because
+  nothing in this codebase links a Project to a real Client yet (`project`
+  dropped `client_id` as unspecced, same gap as the migration above).
+
+`extracted_item_evidence.segment_id` uses `ON DELETE CASCADE`, not a bare
+column or `RESTRICT`. This is a real cross-feature interaction the
+retention-sweep spec already anticipated and sanctioned (App Spec's X4
+exception: "a Segment a surviving `ExtractedItem` once cited can be
+hard-deleted past the retention window... the only sanctioned case where
+that Evidence reference is allowed to go stale" — see
+`.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md` Edge Case 6 and
+the matching comment already in `src/meetings/retention-sweep.service.ts`,
+written before this table existed to receive it). `RESTRICT` would have
+made the already-shipped `RetentionSweepService` start failing with a FK
+violation the first time it ever swept a Segment some `ExtractedItem` cited
+— verified against real Postgres (migrate up/down/up, plus a live smoke
+test exercising every `CHECK` constraint and the cascade itself) and
+covered by a new test in `retention-sweep.service.test.ts`.
+
 ## Configuration contract (environment variables)
 
 | Variable | Defined in | Breaking change is... | Required path |
@@ -90,7 +133,7 @@ same time.
 | `VEXA_API_URL`, `VEXA_API_KEY` | `.env.example` | Renaming or repurposing these without updating every reader | Grep for the variable name before renaming; update `.env.example` and `README.md` in the same PR |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | `.env.example` | Same as above | Same as above |
 | `LINEAR_API_KEY` | `.env.example` | Same as above | Same as above |
-| `LLM_PROVIDER`, `ANTHROPIC_API_KEY` | `.env.example` | Same as above | Same as above |
+| `LLM_PROVIDER`, `ANTHROPIC_API_KEY` | `src/config.ts`, `.env.example` | Same as above | Same as above |
 | `RETENTION_DAYS_TRANSCRIPTS` | `src/config.ts`, `.env.example` | Changing what "unset" means (it must stay fail-safe/no-op, never default to a number) or changing the unit | Scope reduction, not the spec's final shape: this is a global stand-in for the App Spec's per-Workspace `retention_days_transcripts` until a Workspace table exists (see `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md`); replacing it with a per-Workspace lookup is the expected follow-up, not a breaking change to flag here |
 
 A deployed instance's `.env` is operator-owned and not in version control;

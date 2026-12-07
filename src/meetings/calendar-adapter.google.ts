@@ -1,6 +1,8 @@
 import { config } from "../config.js";
+import { pool, type Queryable } from "../db.js";
 import {
   CalendarReconnectRequiredError,
+  type Attendee,
   type CalendarAdapter,
   type CalendarConnectionResult,
   type CalendarEvent,
@@ -26,13 +28,29 @@ interface GoogleCalendarEventsResponse {
   }>;
 }
 
+interface GoogleCalendarEventResponse {
+  attendees?: Array<{ email?: string; displayName?: string; resource?: boolean }>;
+}
+
 /**
  * Real, fetch-based CalendarAdapter against Google Calendar. Requires
  * `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` to be configured;
  * untestable here without live credentials — covered by FakeCalendarAdapter
  * in tests instead.
+ *
+ * `connect`/`listUpcoming` take the stored `externalAccountRef` as an
+ * explicit parameter (MeetingService owns reading/writing
+ * `calendar_connection`). `getAttendees` can't do the same — its one-
+ * argument shape is fixed by the Extraction & Approval Queue spec's API
+ * Contract (`getAttendees(calendar_event_id) -> [{name, email}]`), called
+ * from `SpeakerResolutionService`, which has no reason of its own to know
+ * about `calendar_connection` — so this adapter reads that singleton row
+ * itself for this one method only, via an injected `db` (defaults to the
+ * shared `pool`).
  */
 export class GoogleCalendarAdapter implements CalendarAdapter {
+  constructor(private readonly db: Queryable = pool) {}
+
   async connect(oauthCode: string): Promise<CalendarConnectionResult> {
     const clientId = config.googleOAuth.clientId;
     const clientSecret = config.googleOAuth.clientSecret;
@@ -86,6 +104,35 @@ export class GoogleCalendarAdapter implements CalendarAdapter {
         platform: "google_meet" as const,
         scheduledStart: new Date(item.start?.dateTime as string),
         scheduledEnd: new Date(item.end?.dateTime as string),
+      }));
+  }
+
+  async getAttendees(calendarEventId: string): Promise<Attendee[]> {
+    const { rows } = await this.db.query<{ status: string; external_account_ref: string | null }>(
+      "SELECT status, external_account_ref FROM calendar_connection WHERE singleton = true",
+    );
+    const connection = rows[0];
+    if (!connection || connection.status !== "connected" || !connection.external_account_ref) {
+      throw new CalendarReconnectRequiredError();
+    }
+
+    const response = await fetch(
+      `${EVENTS_URL}/${encodeURIComponent(calendarEventId)}`,
+      { headers: { authorization: `Bearer ${connection.external_account_ref}` } },
+    );
+    if (response.status === 401 || response.status === 403) {
+      throw new CalendarReconnectRequiredError();
+    }
+    if (!response.ok) {
+      throw new Error(`Google Calendar API error: ${response.status}`);
+    }
+
+    const body = (await response.json()) as GoogleCalendarEventResponse;
+    return (body.attendees ?? [])
+      .filter((attendee) => !attendee.resource && typeof attendee.email === "string")
+      .map((attendee) => ({
+        name: attendee.displayName ?? (attendee.email as string),
+        email: attendee.email as string,
       }));
   }
 }

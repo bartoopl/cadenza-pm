@@ -14,6 +14,10 @@ const workspaceMemberProjectMigrationPath = fileURLToPath(
   ),
 );
 
+const extractionApprovalQueueMigrationPath = fileURLToPath(
+  new URL("../../../migrations/1796657163640_extraction-approval-queue.sql", import.meta.url),
+);
+
 const meetingProjectIdFkStatement =
   "ALTER TABLE meeting ADD CONSTRAINT meeting_project_id_fk FOREIGN KEY (project_id) REFERENCES project (id);";
 
@@ -69,6 +73,26 @@ export function createTestPool(): PoolLike & Queryable {
 }
 
 /**
+ * Same base schema as `createTestPool`, plus the Extraction & Approval
+ * Queue migration (`1796657163640_extraction-approval-queue.sql`), for
+ * `extraction.service.test.ts` and `speaker-resolution.service.test.ts`.
+ */
+export function createExtractionTestPool(): PoolLike & Queryable {
+  const db = newDb();
+  const upSql = readFileSync(migrationPath, "utf8").split("-- Down Migration")[0] as string;
+  db.public.query(upSql);
+  db.public.query(readWorkspaceMemberProjectUpSqlWithoutMeetingFk());
+  const extractionUpSql = readFileSync(extractionApprovalQueueMigrationPath, "utf8").split(
+    "-- Down Migration",
+  )[0] as string;
+  db.public.query(extractionUpSql);
+
+  const { Pool } = db.adapters.createPg();
+  const pool = new Pool() as unknown as PoolLike & Queryable;
+  return pool;
+}
+
+/**
  * Same base schema as `createTestPool`, plus what the retention-sweep
  * migration (`1796629608673_retention-sweep.sql`) adds, for
  * `retention-sweep.service.test.ts`.
@@ -91,6 +115,12 @@ export function createTestPool(): PoolLike & Queryable {
  * pool instance — enough to exercise `RetentionSweepService`'s
  * concurrent-run guard (spec Edge Case 5) in tests, while production runs
  * against real Postgres's own session-scoped advisory locks.
+ *
+ * Also loads the Extraction & Approval Queue migration, so a test can
+ * exercise the sanctioned Evidence-staleness exception (that spec's Data
+ * Model / retention-sweep spec Edge Case 6) now that `extracted_item`
+ * actually exists — see the matching comment this migration added to
+ * `retention-sweep.service.ts`.
  */
 export function createRetentionSweepTestPool(): PoolLike & Queryable {
   const db = newDb();
@@ -106,6 +136,10 @@ export function createRetentionSweepTestPool(): PoolLike & Queryable {
     );
   db.public.query(widenedUpSql);
   db.public.query(readWorkspaceMemberProjectUpSqlWithoutMeetingFk());
+  const extractionUpSql = readFileSync(extractionApprovalQueueMigrationPath, "utf8").split(
+    "-- Down Migration",
+  )[0] as string;
+  db.public.query(extractionUpSql);
 
   let advisoryLockHeld = false;
   db.public.registerFunction({

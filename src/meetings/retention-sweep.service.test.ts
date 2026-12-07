@@ -124,6 +124,64 @@ describe("RetentionSweepService.run", () => {
     expect(auditEntries.rows).toHaveLength(1);
   });
 
+  // The sanctioned Evidence-staleness exception (App Spec X4 exception;
+  // .ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md Edge Case 6 /
+  // Implementation step 6 — unexercisable until Extraction & Approval Queue
+  // added the `extracted_item`/`extracted_item_evidence` tables this test
+  // now has available via `createRetentionSweepTestPool`).
+  it("sweeps a Segment cited by a surviving ExtractedItem — the item survives, its Evidence reference goes dangling", async () => {
+    const { meetingId, transcriptId } = await seedMeetingWithTranscript(pool, PAST_WINDOW, {
+      withSegment: true,
+    });
+    const segmentRows = await pool.query<{ id: string }>("SELECT id FROM segment WHERE transcript_id = $1", [
+      transcriptId,
+    ]);
+    const segmentId = segmentRows.rows[0]?.id as string;
+
+    const workspaceId = randomUUID();
+    await pool.query("INSERT INTO workspace (id, name, singleton) VALUES ($1, 'Test Workspace', true)", [
+      workspaceId,
+    ]);
+    const runId = randomUUID();
+    await pool.query(
+      `INSERT INTO extraction_run (id, meeting_id, llm_provider, llm_model, status)
+       VALUES ($1, $2, 'fake', 'fake-v1', 'completed')`,
+      [runId, meetingId],
+    );
+    const itemId = randomUUID();
+    const projectId = randomUUID();
+    await pool.query(
+      `INSERT INTO extracted_item (id, extraction_run_id, project_id, kind, summary_text, llm_original_summary_text)
+       VALUES ($1, $2, $3, 'decision', 'We decided X', 'We decided X')`,
+      [itemId, runId, projectId],
+    );
+    await pool.query("INSERT INTO extracted_item_evidence (extracted_item_id, segment_id) VALUES ($1, $2)", [
+      itemId,
+      segmentId,
+    ]);
+
+    const service = new RetentionSweepService(pool, RETENTION_DAYS);
+    const result = await service.run(NOW);
+
+    expect(result).toEqual({ ran: true, deletedTranscriptCount: 1 });
+
+    const segments = await pool.query("SELECT * FROM segment WHERE id = $1", [segmentId]);
+    expect(segments.rows).toHaveLength(0);
+
+    // "The ExtractedItem itself is untouched" — it survives the sweep.
+    const items = await pool.query("SELECT * FROM extracted_item WHERE id = $1", [itemId]);
+    expect(items.rows).toHaveLength(1);
+
+    // "only its evidence_segment_ids reference now points at nothing" — the
+    // now-meaningless junction row is gone (CASCADE), not left dangling at
+    // the DB layer, which is what lets the sweep complete without a FK
+    // violation in the first place.
+    const evidence = await pool.query("SELECT * FROM extracted_item_evidence WHERE extracted_item_id = $1", [
+      itemId,
+    ]);
+    expect(evidence.rows).toHaveLength(0);
+  });
+
   it("prevents a second concurrent run from double-processing (advisory lock)", async () => {
     const { meetingId } = await seedMeetingWithTranscript(pool, PAST_WINDOW);
     const serviceA = new RetentionSweepService(pool, RETENTION_DAYS);
