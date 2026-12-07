@@ -76,6 +76,22 @@ describe("MeetingService", () => {
       expect(rows).toHaveLength(1);
     });
 
+    it("edge case 8: a Meeting with no join URL is created but immediately not_captured, not silently missing", async () => {
+      const event = {
+        calendarEventId: "evt-no-url",
+        joinUrl: null,
+        platform: "google_meet" as const,
+        scheduledStart: new Date("2026-02-01T10:00:00Z"),
+        scheduledEnd: new Date("2026-02-01T10:30:00Z"),
+      };
+
+      const created = await service.intakeCalendarEvent(event, new Date("2026-01-01T00:00:00Z"));
+
+      expect(created.botStatus).toBe("not_captured");
+      expect(created.notCapturedReason).toBe("policy_rejected");
+      expect(created.joinUrl).toBeNull();
+    });
+
     it("reschedules a not-yet-joined meeting in place without creating a duplicate", async () => {
       const original = {
         calendarEventId: "evt-resched",
