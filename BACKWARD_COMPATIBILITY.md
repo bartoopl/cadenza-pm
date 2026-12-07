@@ -62,27 +62,24 @@ fields were dropped and why. No row is seeded; Seed & Demo Data
 (`.ai/specs/2026-12-06-cadenza-seed-demo-data.md`) owns creating the first
 `workspace` row.
 
-It also tightens `meeting.project_id`, previously a bare `uuid` with no
-foreign key (`Project` didn't exist when the meeting-capture-consent
-migration shipped), into `FOREIGN KEY (project_id) REFERENCES project
-(id)`. This is safe to add: the column stays nullable (no `NOT NULL` to
-satisfy), and there is no production deployment of this schema yet, so no
-existing row's `project_id` can be orphaned by the new constraint.
-**Consequence worth tracking:** since nothing in this codebase creates a
-real `project` row yet (there is no Project CRUD — `AssignMeeting`'s
-Project check still goes through the `src/meetings/playbook-lookup.ts`
-stand-in, not a real table lookup), any code path that sets
-`meeting.project_id` to a non-null value against a *real* Postgres database
-today will now fail the foreign key unless a real `project` row already
-exists. The hermetic pg-mem test harness
-(`src/meetings/test-support/pg-mem-pool.ts`) deliberately does **not**
-enforce this particular FK in-memory — pg-mem enforces foreign keys (unlike
-leaving the column a bare `uuid`), and every existing test
-(consent/meeting/transcript-upload) inserts a synthetic `project_id` not
-backed by a real row — see that file's own comment. Once the
-Project/Playbook Setup spec ships real Project CRUD, this divergence should
-be revisited: either seed a real `project` row in those tests, or add the
-FK to the in-memory schema too.
+`meeting.project_id` deliberately stays a bare `uuid` with no foreign key
+even though `project` now exists. An earlier version of this migration did
+add `FOREIGN KEY (project_id) REFERENCES project (id)`, reasoned as safe
+because the column is nullable and there is no production deployment yet
+to orphan. That reasoning missed the real failure mode: it's not about
+orphaning *existing* rows, it's that nothing in this codebase creates a
+real `project` row at all yet — `MeetingService.assignMeeting`
+(`src/meetings/meeting.service.ts`) writes `meeting.project_id` after
+checking only the `src/meetings/playbook-lookup.ts` stand-in, never a real
+table lookup. Verified live against real Postgres: adding the FK broke
+every already-shipped `AssignMeeting` call (F1a) with a foreign-key
+violation, surfaced as an unhelpful generic `500` — invisible to the
+existing test suite because the hermetic pg-mem harness
+(`src/meetings/test-support/pg-mem-pool.ts`) doesn't enforce it. Add this
+constraint in a later migration once Project/Playbook Setup (or whatever
+ships Project CRUD first) actually creates rows — and backfill
+`AssignMeeting`'s playbook-lookup stand-in into a real Project check at the
+same time.
 
 ## Configuration contract (environment variables)
 

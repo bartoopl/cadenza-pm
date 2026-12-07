@@ -73,19 +73,23 @@ CREATE TABLE project (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- meeting.project_id has been a bare uuid with no FK since the
--- meeting-capture-consent migration, because Project didn't exist yet.
--- Tighten it now that it does. The column is already nullable, so this
--- ALTER is safe against any existing data: there is no production
--- deployment of this schema yet, so no existing row's project_id can be
--- orphaned by adding the constraint. Going forward, any code path that
--- sets meeting.project_id to a non-null value (e.g. AssignMeeting) now
--- requires a real project row to exist first — see BACKWARD_COMPATIBILITY.md.
-ALTER TABLE meeting ADD CONSTRAINT meeting_project_id_fk FOREIGN KEY (project_id) REFERENCES project (id);
+-- meeting.project_id is deliberately NOT given a foreign key here, even
+-- though Project now exists. Verified directly against a real Postgres
+-- instance: MeetingService.assignMeeting (src/meetings/meeting.service.ts)
+-- writes meeting.project_id after checking only the playbook-lookup
+-- stand-in, never a real Project row — and nothing anywhere in this
+-- codebase yet creates one (Project/Playbook Setup, which owns that CRUD,
+-- hasn't shipped). Adding the FK makes every already-shipped AssignMeeting
+-- call (F1a) fail with a foreign-key violation in any real deployment,
+-- surfaced as an unhelpful generic 500 — confirmed by reproducing it live.
+-- The in-memory pg-mem test harness doesn't enforce FKs the same way
+-- (see pg-mem-pool.ts's own comment), so the existing test suite passing
+-- does not catch this; only a real-Postgres check does. Add this
+-- constraint in a later migration once Project/Playbook Setup (or
+-- whatever ships Project CRUD first) actually creates rows.
 
 -- Down Migration
 
-ALTER TABLE meeting DROP CONSTRAINT meeting_project_id_fk;
 DROP TABLE project;
 DROP TABLE member;
 DROP TABLE workspace;
