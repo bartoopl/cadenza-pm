@@ -14,6 +14,12 @@ import {
   PlaybookRequiredError,
 } from "./meetings/meeting.service.js";
 import { AlwaysHasPlaybookLookup, type PlaybookLookup } from "./meetings/playbook-lookup.js";
+import {
+  EmptyTranscriptFileError,
+  ProjectAssignmentRequiredError,
+  TranscriptUploadService,
+  UnsupportedTranscriptFormatError,
+} from "./meetings/transcript-upload.service.js";
 
 export interface AppDependencies {
   db?: PoolLike & Queryable;
@@ -63,21 +69,23 @@ export function createApp(deps: AppDependencies = {}) {
 
   const meetingService = new MeetingService(db, calendarAdapter, botAdapter, playbookLookup);
   const consentService = new ConsentService(db, botAdapter);
+  const transcriptUploadService = new TranscriptUploadService(db, playbookLookup);
 
   return createServer((req, res) => {
-    void handleRequest(req, res, { meetingService, consentService });
+    void handleRequest(req, res, { meetingService, consentService, transcriptUploadService });
   });
 }
 
 interface Services {
   meetingService: MeetingService;
   consentService: ConsentService;
+  transcriptUploadService: TranscriptUploadService;
 }
 
 async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  { meetingService, consentService }: Services,
+  { meetingService, consentService, transcriptUploadService }: Services,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   const method = req.method ?? "GET";
@@ -125,6 +133,23 @@ async function handleRequest(
       return;
     }
 
+    const uploadMatch = /^\/meetings\/([^/]+)\/transcript$/.exec(url.pathname);
+    if (method === "POST" && uploadMatch) {
+      const body = await readJsonBody(req);
+      const meetingId = requireUuid(uploadMatch[1] as string, "meeting id");
+      const contentBase64 = body["contentBase64"];
+      if (typeof contentBase64 !== "string" || contentBase64.length === 0) {
+        throw new InvalidRequestError("contentBase64 is required");
+      }
+      const rawProjectId = body["projectId"];
+      const projectId =
+        typeof rawProjectId === "string" ? requireUuid(rawProjectId, "projectId") : undefined;
+      const content = Buffer.from(contentBase64, "base64");
+      const result = await transcriptUploadService.uploadTranscript(meetingId, { content, projectId });
+      sendJson(res, 200, { transcript: result.transcript, outcome: result.outcome });
+      return;
+    }
+
     res.writeHead(404);
     res.end();
   } catch (err) {
@@ -142,6 +167,14 @@ async function handleRequest(
     }
     if (err instanceof DiscardNotAllowedError) {
       sendJson(res, 409, { error: err.message });
+      return;
+    }
+    if (err instanceof ProjectAssignmentRequiredError) {
+      sendJson(res, 422, { error: err.message });
+      return;
+    }
+    if (err instanceof EmptyTranscriptFileError || err instanceof UnsupportedTranscriptFormatError) {
+      sendJson(res, 400, { error: err.message });
       return;
     }
     sendJson(res, 500, { error: "Internal server error" });
