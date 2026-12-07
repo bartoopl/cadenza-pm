@@ -7,12 +7,48 @@ const migrationPath = fileURLToPath(
   new URL("../../../migrations/1796595314322_meeting-capture-consent.sql", import.meta.url),
 );
 
+const workspaceMemberProjectMigrationPath = fileURLToPath(
+  new URL(
+    "../../../migrations/1796639653596_workspace-member-project-foundation.sql",
+    import.meta.url,
+  ),
+);
+
+const meetingProjectIdFkStatement =
+  "ALTER TABLE meeting ADD CONSTRAINT meeting_project_id_fk FOREIGN KEY (project_id) REFERENCES project (id);";
+
+/**
+ * The workspace-member-project-foundation migration's up SQL, minus its
+ * `ALTER TABLE meeting ADD CONSTRAINT meeting_project_id_fk ...` statement.
+ *
+ * Every existing test (consent/meeting/transcript-upload) inserts a
+ * synthetic `project_id` (e.g. `randomUUID()`) that isn't backed by a real
+ * `project` row — there is no Project CRUD yet, only the
+ * `src/meetings/playbook-lookup.ts` stand-in, so nothing in this codebase
+ * can create one. Unlike Postgres, pg-mem enforces foreign keys on insert
+ * (verified empirically), so replaying that ALTER here would break every
+ * one of those tests. The real migration still adds the FK for production;
+ * this just keeps the hermetic test harness usable until a real Project
+ * table has rows to reference.
+ */
+function readWorkspaceMemberProjectUpSqlWithoutMeetingFk(): string {
+  const upSql = readFileSync(workspaceMemberProjectMigrationPath, "utf8").split(
+    "-- Down Migration",
+  )[0] as string;
+  return upSql.replace(meetingProjectIdFkStatement, "");
+}
+
 /**
  * An in-memory, real-SQL Postgres engine (pg-mem) seeded with this feature's
  * actual migration DDL — no live database or Docker required, so
  * `npm test` stays hermetic. Loading the schema from the migration file
  * itself (rather than a hand-duplicated copy) keeps tests honest about what
  * production actually runs.
+ *
+ * Also includes the `workspace`/`member`/`project` tables from
+ * `1796639653596_workspace-member-project-foundation.sql`, minus that
+ * migration's `meeting.project_id` foreign key — see
+ * `readWorkspaceMemberProjectUpSqlWithoutMeetingFk`'s own comment for why.
  *
  * Known limitation: pg-mem's BEGIN/ROLLBACK does not reliably undo prior
  * statements (verified empirically — see PR description). Use this pool for
@@ -25,6 +61,7 @@ export function createTestPool(): PoolLike & Queryable {
   const db = newDb();
   const upSql = readFileSync(migrationPath, "utf8").split("-- Down Migration")[0] as string;
   db.public.query(upSql);
+  db.public.query(readWorkspaceMemberProjectUpSqlWithoutMeetingFk());
 
   const { Pool } = db.adapters.createPg();
   const pool = new Pool() as unknown as PoolLike & Queryable;
@@ -68,6 +105,7 @@ export function createRetentionSweepTestPool(): PoolLike & Queryable {
       "CHECK (reason_code IN ('owner_reported_objection', 'retention_window_expired'))",
     );
   db.public.query(widenedUpSql);
+  db.public.query(readWorkspaceMemberProjectUpSqlWithoutMeetingFk());
 
   let advisoryLockHeld = false;
   db.public.registerFunction({

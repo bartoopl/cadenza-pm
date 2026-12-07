@@ -51,6 +51,39 @@ Retention Sweep, F1c) widens `audit_log_entry.event` and `.reason_code`'s
 `retention_window_expired` alongside the existing values — no column added,
 so the GDPR invariant above still holds.
 
+`migrations/1796639653596_workspace-member-project-foundation.sql` is
+unspecced foundational scaffolding, not a feature-spec implementation: it
+adds `workspace`, `member`, and `project` (the App Spec's
+`.ai/specs/2026-12-06-app-spec-cadenza.md` §1.4 Domain Model defines all
+three; no shipped or specced feature created them until now, and every
+remaining spec assumes they exist), trimmed to the minimal subset other
+specs need — see the migration's own comment for exactly which App Spec
+fields were dropped and why. No row is seeded; Seed & Demo Data
+(`.ai/specs/2026-12-06-cadenza-seed-demo-data.md`) owns creating the first
+`workspace` row.
+
+It also tightens `meeting.project_id`, previously a bare `uuid` with no
+foreign key (`Project` didn't exist when the meeting-capture-consent
+migration shipped), into `FOREIGN KEY (project_id) REFERENCES project
+(id)`. This is safe to add: the column stays nullable (no `NOT NULL` to
+satisfy), and there is no production deployment of this schema yet, so no
+existing row's `project_id` can be orphaned by the new constraint.
+**Consequence worth tracking:** since nothing in this codebase creates a
+real `project` row yet (there is no Project CRUD — `AssignMeeting`'s
+Project check still goes through the `src/meetings/playbook-lookup.ts`
+stand-in, not a real table lookup), any code path that sets
+`meeting.project_id` to a non-null value against a *real* Postgres database
+today will now fail the foreign key unless a real `project` row already
+exists. The hermetic pg-mem test harness
+(`src/meetings/test-support/pg-mem-pool.ts`) deliberately does **not**
+enforce this particular FK in-memory — pg-mem enforces foreign keys (unlike
+leaving the column a bare `uuid`), and every existing test
+(consent/meeting/transcript-upload) inserts a synthetic `project_id` not
+backed by a real row — see that file's own comment. Once the
+Project/Playbook Setup spec ships real Project CRUD, this divergence should
+be revisited: either seed a real `project` row in those tests, or add the
+FK to the in-memory schema too.
+
 ## Configuration contract (environment variables)
 
 | Variable | Defined in | Breaking change is... | Required path |
