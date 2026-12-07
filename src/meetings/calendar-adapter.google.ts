@@ -62,7 +62,11 @@ export class GoogleCalendarAdapter implements CalendarAdapter {
   }
 
   async listUpcoming(externalAccountRef: string): Promise<CalendarEvent[]> {
-    const response = await fetch(`${EVENTS_URL}?singleEvents=true`, {
+    const params = new URLSearchParams({
+      singleEvents: "true",
+      timeMin: new Date().toISOString(),
+    });
+    const response = await fetch(`${EVENTS_URL}?${params.toString()}`, {
       headers: { authorization: `Bearer ${externalAccountRef}` },
     });
 

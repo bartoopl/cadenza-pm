@@ -13,13 +13,25 @@ import {
   MeetingService,
   PlaybookRequiredError,
 } from "./meetings/meeting.service.js";
-import { FakePlaybookLookup, type PlaybookLookup } from "./meetings/playbook-lookup.js";
+import { AlwaysHasPlaybookLookup, type PlaybookLookup } from "./meetings/playbook-lookup.js";
 
 export interface AppDependencies {
   db?: PoolLike & Queryable;
   calendarAdapter?: CalendarAdapter;
   botAdapter?: MeetingBotAdapter;
   playbookLookup?: PlaybookLookup;
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class InvalidRequestError extends Error {}
+
+function requireUuid(value: string, fieldName: string): string {
+  if (!UUID_PATTERN.test(value)) {
+    throw new InvalidRequestError(`${fieldName} must be a UUID`);
+  }
+  return value;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -47,7 +59,7 @@ export function createApp(deps: AppDependencies = {}) {
   // Project/Playbook persistence doesn't exist yet in this repo (see
   // src/meetings/playbook-lookup.ts) — defaults to "every project has a
   // Playbook" until that spec ships a real lookup.
-  const playbookLookup = deps.playbookLookup ?? new FakePlaybookLookup();
+  const playbookLookup = deps.playbookLookup ?? new AlwaysHasPlaybookLookup();
 
   const meetingService = new MeetingService(db, calendarAdapter, botAdapter, playbookLookup);
   const consentService = new ConsentService(db, botAdapter);
@@ -87,15 +99,17 @@ async function handleRequest(
     const assignMatch = /^\/meetings\/([^/]+)\/assign$/.exec(url.pathname);
     if (method === "POST" && assignMatch) {
       const body = await readJsonBody(req);
-      const projectId = String(body["projectId"] ?? "");
-      const meeting = await meetingService.assignMeeting(assignMatch[1] as string, projectId);
+      const meetingId = requireUuid(assignMatch[1] as string, "meeting id");
+      const projectId = requireUuid(String(body["projectId"] ?? ""), "projectId");
+      const meeting = await meetingService.assignMeeting(meetingId, projectId);
       sendJson(res, 200, meeting);
       return;
     }
 
     const ignoreMatch = /^\/meetings\/([^/]+)\/ignore$/.exec(url.pathname);
     if (method === "POST" && ignoreMatch) {
-      const meeting = await meetingService.ignoreMeeting(ignoreMatch[1] as string);
+      const meetingId = requireUuid(ignoreMatch[1] as string, "meeting id");
+      const meeting = await meetingService.ignoreMeeting(meetingId);
       sendJson(res, 200, meeting);
       return;
     }
@@ -103,13 +117,10 @@ async function handleRequest(
     const discardMatch = /^\/meetings\/([^/]+)\/discard$/.exec(url.pathname);
     if (method === "POST" && discardMatch) {
       const body = await readJsonBody(req);
-      const reportedBy = String(body["reportedBy"] ?? "");
+      const meetingId = requireUuid(discardMatch[1] as string, "meeting id");
+      const reportedBy = requireUuid(String(body["reportedBy"] ?? ""), "reportedBy");
       const note = typeof body["note"] === "string" ? (body["note"] as string) : undefined;
-      const meeting = await consentService.discardMeeting(
-        discardMatch[1] as string,
-        { reportedBy, note },
-        new Date(),
-      );
+      const meeting = await consentService.discardMeeting(meetingId, { reportedBy, note }, new Date());
       sendJson(res, 200, meeting);
       return;
     }
@@ -117,7 +128,7 @@ async function handleRequest(
     res.writeHead(404);
     res.end();
   } catch (err) {
-    if (err instanceof SyntaxError) {
+    if (err instanceof SyntaxError || err instanceof InvalidRequestError) {
       sendJson(res, 400, { error: err.message });
       return;
     }

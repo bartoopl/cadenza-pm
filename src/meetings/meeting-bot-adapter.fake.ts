@@ -10,6 +10,7 @@ export class FakeMeetingBotAdapter implements MeetingBotAdapter {
   private readonly joined = new Set<string>();
   private readonly failingMeetingIds = new Set<string>();
   private readonly segments = new Map<string, TranscriptSegmentInput[]>();
+  private readonly gates = new Map<string, Promise<void>>();
   public joinCallCount = 0;
   public leaveCallCount = 0;
 
@@ -26,8 +27,23 @@ export class FakeMeetingBotAdapter implements MeetingBotAdapter {
     return this.joined.has(meetingId);
   }
 
+  /** Makes `join()` for this meeting block until the returned function is called — for deterministically observing mid-join state in tests. */
+  holdJoin(meetingId: string): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.gates.set(meetingId, gate);
+    return release;
+  }
+
   async join(input: BotJoinInput): Promise<void> {
     this.joinCallCount += 1;
+    const gate = this.gates.get(input.meetingId);
+    if (gate) {
+      this.gates.delete(input.meetingId);
+      await gate;
+    }
     if (this.failingMeetingIds.has(input.meetingId)) {
       throw new MeetingBotJoinError("Simulated Vexa API failure");
     }

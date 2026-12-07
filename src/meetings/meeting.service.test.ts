@@ -88,7 +88,7 @@ describe("MeetingService", () => {
       const created = await service.intakeCalendarEvent(event, new Date("2026-01-01T00:00:00Z"));
 
       expect(created.botStatus).toBe("not_captured");
-      expect(created.notCapturedReason).toBe("policy_rejected");
+      expect(created.notCapturedReason).toBe("no_join_url");
       expect(created.joinUrl).toBeNull();
     });
 
@@ -201,6 +201,25 @@ describe("MeetingService", () => {
         MeetingNotFoundError,
       );
     });
+
+    it("releases the vendor bot slot when ignoring a meeting that is actively capturing", async () => {
+      const created = await service.intakeCalendarEvent(
+        {
+          calendarEventId: "evt-ignore-inflight",
+          joinUrl: "https://meet.example/ignore-inflight",
+          platform: "google_meet",
+          scheduledStart: new Date("2026-02-01T10:00:00Z"),
+          scheduledEnd: new Date("2026-02-01T10:30:00Z"),
+        },
+        new Date(),
+      );
+      await service.assignMeeting(created.id, PROJECT_ID);
+      await service.startBotJoin(created.id, new Date("2026-02-01T10:00:00Z"));
+      expect(botAdapter.leaveCallCount).toBe(0);
+
+      await service.ignoreMeeting(created.id);
+      expect(botAdapter.leaveCallCount).toBe(1);
+    });
   });
 
   describe("checkUnassignedGraceWindow", () => {
@@ -266,10 +285,40 @@ describe("MeetingService", () => {
       await service.assignMeeting(created.id, PROJECT_ID);
       botAdapter.simulateJoinFailure(created.id);
 
-      const result = await service.startBotJoin(created.id, new Date("2026-02-01T10:00:00Z"));
+      const result = await service.startBotJoin(created.id, new Date("2026-02-01T10:00:00Z"), 0);
       expect(result.botStatus).toBe("not_captured");
       expect(result.notCapturedReason).toBe("technical_error");
       expect(botAdapter.joinCallCount).toBe(2);
+    });
+
+    it("sets bot_status to joining before the vendor call, so discard stays available for the whole join attempt", async () => {
+      const created = await service.intakeCalendarEvent(
+        {
+          calendarEventId: "evt-joining-visible",
+          joinUrl: "https://meet.example/joining-visible",
+          platform: "google_meet",
+          scheduledStart: new Date("2026-02-01T10:00:00Z"),
+          scheduledEnd: new Date("2026-02-01T10:30:00Z"),
+        },
+        new Date(),
+      );
+      await service.assignMeeting(created.id, PROJECT_ID);
+
+      const release = botAdapter.holdJoin(created.id);
+      const joinPromise = service.startBotJoin(created.id, new Date("2026-02-01T10:00:00Z"));
+
+      // startBotJoin's own "joining" write races the assertion below on the
+      // microtask queue; poll (bounded, no real I/O here) rather than
+      // assume an exact ordering.
+      let midJoin = await service.getMeeting(created.id);
+      for (let i = 0; i < 50 && midJoin.botStatus !== "joining"; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+        midJoin = await service.getMeeting(created.id);
+      }
+      expect(midJoin.botStatus).toBe("joining");
+
+      release();
+      await joinPromise;
     });
   });
 

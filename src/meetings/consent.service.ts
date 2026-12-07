@@ -2,14 +2,12 @@ import { randomUUID } from "node:crypto";
 import { withTransaction, type PoolLike } from "../db.js";
 import { DiscardNotAllowedError, MeetingNotFoundError } from "./meeting.service.js";
 import type { MeetingBotAdapter } from "./meeting-bot-adapter.js";
-import { mapMeetingRow, type Meeting } from "./types.js";
+import { IN_FLIGHT_BOT_STATUSES, mapMeetingRow, type Meeting } from "./types.js";
 
 export interface DiscardMeetingInput {
   reportedBy: string;
   note?: string;
 }
-
-const DISCARDABLE_STATUSES = ["joining", "in_lobby", "recording"];
 
 /**
  * Implements the spec's single most important invariant: on a manual
@@ -30,7 +28,7 @@ export class ConsentService {
       const row = rows[0];
       if (!row) throw new MeetingNotFoundError(meetingId);
       const current = mapMeetingRow(row as never);
-      if (!DISCARDABLE_STATUSES.includes(current.botStatus)) {
+      if (!IN_FLIGHT_BOT_STATUSES.includes(current.botStatus)) {
         throw new DiscardNotAllowedError(current.botStatus);
       }
 

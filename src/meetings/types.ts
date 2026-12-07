@@ -17,9 +17,19 @@ export type NotCapturedReason =
   | "consent_refused_discarded"
   | "technical_error"
   | "event_cancelled"
-  | "unassigned_at_start";
+  | "unassigned_at_start"
+  | "no_join_url";
 export type ConsentOutcome = "proceeding" | "refused_discarded";
 export type LanguageHint = "pl" | "en" | "mixed";
+
+/**
+ * The bot_status values where a vendor bot slot is actually held — a
+ * Meeting in one of these is eligible for ConsentService.discardMeeting
+ * and must have its vendor slot released (MeetingBotAdapter.leave) on
+ * cancellation/ignore. Shared by MeetingService and ConsentService so the
+ * two never drift independently.
+ */
+export const IN_FLIGHT_BOT_STATUSES: readonly BotStatus[] = ["joining", "in_lobby", "recording"];
 
 export interface Meeting {
   id: string;

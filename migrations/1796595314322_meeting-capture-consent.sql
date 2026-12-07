@@ -33,10 +33,16 @@ CREATE TABLE meeting (
       'scheduled', 'joining', 'in_lobby', 'recording',
       'not_captured', 'completed', 'manual_upload'
     )),
+  -- 'no_join_url' is this migration's own addition to the spec's six listed
+  -- values (Edge case 8: no Meet join URL / phone dial-in) — the spec names
+  -- no reason_code for that case, and since this table is new in this same
+  -- migration there is no existing-schema cost to giving it one rather than
+  -- overloading 'policy_rejected' (reserved for an actual host/platform
+  -- join rejection). Flagged in the PR description.
   not_captured_reason text
     CHECK (not_captured_reason IS NULL OR not_captured_reason IN (
       'lobby_timeout', 'policy_rejected', 'consent_refused_discarded',
-      'technical_error', 'event_cancelled', 'unassigned_at_start'
+      'technical_error', 'event_cancelled', 'unassigned_at_start', 'no_join_url'
     )),
   consent_outcome text NOT NULL DEFAULT 'proceeding'
     CHECK (consent_outcome IN ('proceeding', 'refused_discarded')),

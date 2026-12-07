@@ -4,7 +4,11 @@ import type { CalendarAdapter, CalendarEvent } from "./calendar-adapter.js";
 import { MeetingBotJoinError, type MeetingBotAdapter } from "./meeting-bot-adapter.js";
 import type { PlaybookLookup } from "./playbook-lookup.js";
 import { isPastLobbyTimeout, isPastUnassignedGraceWindow, shouldRetryBotJoin } from "./scheduling.js";
-import { mapMeetingRow, type Meeting } from "./types.js";
+import { IN_FLIGHT_BOT_STATUSES, mapMeetingRow, type Meeting } from "./types.js";
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export class MeetingNotFoundError extends Error {
   constructor(meetingId: string) {
@@ -73,22 +77,14 @@ export class MeetingService {
 
   /** Implementation steps 2, 5, 9: idempotent on `calendar_event_id`; reschedules in place or cancels an in-flight capture. */
   async intakeCalendarEvent(event: CalendarEvent, now: Date): Promise<Meeting> {
-    const { rows } = await this.db.query<{ id: string }>(
-      "SELECT id FROM meeting WHERE calendar_event_id = $1",
-      [event.calendarEventId],
-    );
-    const existing = rows[0];
+    const existing = await this.findMeetingByCalendarEventId(event.calendarEventId);
 
     if (!existing) {
       const id = randomUUID();
       // Edge case 8: no Meet join URL (phone dial-in, unsupported platform)
       // — the Meeting row is still created so the meeting is never silently
       // invisible, but it is immediately not_captured, directing the owner
-      // to Manual Transcript Upload. The spec names no reason_code for this
-      // specific case among the Data Model's six; `policy_rejected` is the
-      // closest existing fit (a join rejected before it could start, same
-      // family as e.g. a vendor/platform-policy join rejection) — flagged
-      // as a spec gap in the PR description rather than guessed silently.
+      // to Manual Transcript Upload.
       const hasJoinUrl = event.joinUrl !== null;
       const inserted = await this.db.query(
         `INSERT INTO meeting (id, calendar_event_id, platform, scheduled_start, scheduled_end, join_url, bot_status, not_captured_reason)
@@ -102,42 +98,36 @@ export class MeetingService {
           event.scheduledEnd,
           event.joinUrl,
           hasJoinUrl ? "scheduled" : "not_captured",
-          hasJoinUrl ? null : "policy_rejected",
+          hasJoinUrl ? null : "no_join_url",
         ],
       );
       return mapMeetingRow(inserted.rows[0] as never);
     }
 
-    const current = await this.getMeeting(existing.id);
     const rescheduled =
-      current.scheduledStart.getTime() !== event.scheduledStart.getTime() ||
-      current.scheduledEnd.getTime() !== event.scheduledEnd.getTime();
+      existing.scheduledStart.getTime() !== event.scheduledStart.getTime() ||
+      existing.scheduledEnd.getTime() !== event.scheduledEnd.getTime();
 
-    if (!rescheduled) return current;
+    if (!rescheduled) return existing;
 
-    if (["joining", "in_lobby", "recording"].includes(current.botStatus)) {
+    if (IN_FLIGHT_BOT_STATUSES.includes(existing.botStatus)) {
       return this.cancelCalendarEvent(event.calendarEventId, now);
     }
 
     const updated = await this.db.query(
       `UPDATE meeting SET scheduled_start = $2, scheduled_end = $3, updated_at = now()
        WHERE id = $1 RETURNING *`,
-      [current.id, event.scheduledStart, event.scheduledEnd],
+      [existing.id, event.scheduledStart, event.scheduledEnd],
     );
     return mapMeetingRow(updated.rows[0] as never);
   }
 
   /** Implementation step 9 / edge cases 2 & 9: the calendar event was cancelled or rescheduled away from an in-flight capture. */
   async cancelCalendarEvent(calendarEventId: string, now: Date): Promise<Meeting> {
-    const { rows } = await this.db.query<{ id: string }>(
-      "SELECT id FROM meeting WHERE calendar_event_id = $1",
-      [calendarEventId],
-    );
-    const existing = rows[0];
-    if (!existing) throw new MeetingNotFoundError(calendarEventId);
+    const current = await this.findMeetingByCalendarEventId(calendarEventId);
+    if (!current) throw new MeetingNotFoundError(calendarEventId);
 
-    const current = await this.getMeeting(existing.id);
-    if (["joining", "in_lobby", "recording"].includes(current.botStatus)) {
+    if (IN_FLIGHT_BOT_STATUSES.includes(current.botStatus)) {
       await this.botAdapter.leave(current.id);
     }
 
@@ -147,6 +137,14 @@ export class MeetingService {
       [current.id, now],
     );
     return mapMeetingRow(updated.rows[0] as never);
+  }
+
+  private async findMeetingByCalendarEventId(calendarEventId: string): Promise<Meeting | null> {
+    const { rows } = await this.db.query("SELECT * FROM meeting WHERE calendar_event_id = $1", [
+      calendarEventId,
+    ]);
+    const row = rows[0];
+    return row ? mapMeetingRow(row as never) : null;
   }
 
   async getMeeting(meetingId: string): Promise<Meeting> {
@@ -170,9 +168,12 @@ export class MeetingService {
     return mapMeetingRow(updated.rows[0] as never);
   }
 
-  /** API Contracts: IgnoreMeeting. */
+  /** API Contracts: IgnoreMeeting. Releases the vendor bot slot if capture was in flight — the spec's contract only names the assignment_status write, but leaving a bot recording for a meeting the owner just ignored is a resource leak, not a feature. */
   async ignoreMeeting(meetingId: string): Promise<Meeting> {
-    await this.getMeeting(meetingId);
+    const current = await this.getMeeting(meetingId);
+    if (IN_FLIGHT_BOT_STATUSES.includes(current.botStatus)) {
+      await this.botAdapter.leave(meetingId);
+    }
     const updated = await this.db.query(
       `UPDATE meeting SET assignment_status = 'ignored', updated_at = now() WHERE id = $1 RETURNING *`,
       [meetingId],
@@ -193,14 +194,30 @@ export class MeetingService {
     return mapMeetingRow(updated.rows[0] as never);
   }
 
-  /** Implementation steps 6 & 7: join at scheduled_start; retry once on vendor failure, then surface `technical_error`. */
-  async startBotJoin(meetingId: string, now: Date): Promise<Meeting> {
+  /**
+   * Implementation steps 6 & 7: join at scheduled_start; retry once (with a
+   * backoff delay) on vendor failure, then surface `technical_error`.
+   *
+   * Writes `bot_status = 'joining'` before the adapter call — not after —
+   * so the Meeting is in a DISCARDABLE_STATUSES state for the entire join
+   * attempt, including the retry window. The spec's DiscardMeeting contract
+   * says discard must be "always available while bot_status is
+   * joining/in_lobby/recording"; leaving the row at 'scheduled' during the
+   * join attempt would make it undiscardable for however long the vendor
+   * call (plus one retry) takes.
+   */
+  async startBotJoin(meetingId: string, now: Date, retryDelayMs = 2000): Promise<Meeting> {
     const meeting = await this.getMeeting(meetingId);
     if (meeting.assignmentStatus !== "assigned") return meeting;
     if (meeting.botStatus !== "scheduled") return meeting;
     if (!meeting.joinUrl) {
-      return this.markNotCaptured(meetingId, "policy_rejected", now);
+      return this.markNotCaptured(meetingId, "no_join_url", now);
     }
+
+    await this.db.query(
+      `UPDATE meeting SET bot_status = 'joining', updated_at = now() WHERE id = $1`,
+      [meetingId],
+    );
 
     let attempt = 1;
     for (;;) {
@@ -220,6 +237,7 @@ export class MeetingService {
           return this.markNotCaptured(meetingId, "technical_error", now);
         }
         attempt += 1;
+        if (retryDelayMs > 0) await delay(retryDelayMs);
       }
     }
   }
@@ -242,6 +260,7 @@ export class MeetingService {
   }
 
   async markCompleted(meetingId: string, now: Date): Promise<Meeting> {
+    await this.botAdapter.leave(meetingId);
     const updated = await this.db.query(
       `UPDATE meeting SET bot_status = 'completed', ended_at = $2, updated_at = now() WHERE id = $1 RETURNING *`,
       [meetingId, now],
@@ -251,7 +270,7 @@ export class MeetingService {
 
   private async markNotCaptured(
     meetingId: string,
-    reason: "policy_rejected" | "technical_error" | "lobby_timeout",
+    reason: "no_join_url" | "policy_rejected" | "technical_error" | "lobby_timeout",
     now: Date,
   ): Promise<Meeting> {
     const updated = await this.db.query(

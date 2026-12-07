@@ -117,6 +117,35 @@ describe("Meeting Capture & Consent API", () => {
     expect(res.status).toBe(404);
   });
 
+  it("AssignMeeting: responds 400 for a malformed meeting id instead of a generic 500", async () => {
+    const res = await fetch(`${baseUrl}/meetings/not-a-uuid/assign`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ projectId: PROJECT_WITH_PLAYBOOK_ID }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("AssignMeeting: responds 400 for a malformed projectId instead of a generic 500", async () => {
+    const meetingId = await seedMeeting("scheduled", "unassigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/assign`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ projectId: "not-a-uuid" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("DiscardMeeting: responds 400 for a missing reportedBy instead of a generic 500", async () => {
+    const meetingId = await seedMeeting("recording", "assigned");
+    const res = await fetch(`${baseUrl}/meetings/${meetingId}/discard`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(400);
+  });
+
   it("IgnoreMeeting: POST /meetings/:id/ignore sets assignment_status ignored", async () => {
     const meetingId = await seedMeeting("scheduled", "unassigned");
     const res = await fetch(`${baseUrl}/meetings/${meetingId}/ignore`, { method: "POST" });
