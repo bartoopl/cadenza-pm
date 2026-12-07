@@ -11,16 +11,27 @@ Review skills check changes against this file.
 | Route | Shape | Breaking change is... | Required path |
 |---|---|---|---|
 | `GET /health` | `200 { "status": "ok" }`; any other path returns `404` | Removing the route, changing the 200 shape, or changing the success status code | Add the new shape alongside the old one for a deprecation window, or bump a version prefix; note the change in the PR body |
+| `POST /calendar/connect` | Body `{ oauthCode }` → `200 { status: "connected" \| "needs_reconnect" }` | Changing the response shape or the meaning of `status` | Same as above |
+| `POST /meetings/:id/assign` | Body `{ projectId }` → `200 Meeting`; `404` unknown meeting; `422` Project has no Playbook | Changing status codes or the `Meeting` shape | Same as above |
+| `POST /meetings/:id/ignore` | `200 Meeting`; `404` unknown meeting | Changing status codes or the `Meeting` shape | Same as above |
+| `POST /meetings/:id/discard` | Body `{ reportedBy, note? }` → `200 Meeting`; `404` unknown meeting; `409` when `bot_status` isn't `joining`/`in_lobby`/`recording` | Changing status codes or the `Meeting` shape | Same as above |
+| `POST /meetings/:id/transcript` | Body `{ contentBase64, projectId? }` → `200 { transcript: Transcript, outcome: "created" \| "replaced" }`; `400` empty/binary file or malformed input; `404` unknown meeting; `422` Meeting unassigned with no/invalid `projectId`, or the given Project has no Playbook | Changing status codes or the response shape | Same as above |
 
-This is the only route Cadenza exposes today. As feature specs under
-`.ai/specs/` land (meeting capture, extraction/approval, issue briefs, client
-comms, etc.), each new route or response-shape change gets its own row here.
+These four implement the Meeting Capture & Consent feature's API Contracts
+(`.ai/specs/2026-12-06-cadenza-meeting-capture-consent.md`). The transcript
+upload route implements Manual Transcript Upload's API Contracts
+(`.ai/specs/2026-12-06-cadenza-manual-transcript-upload.md`). As further
+feature specs under `.ai/specs/` land, each new route or response-shape
+change gets its own row here.
 
 ## Database schema
 
-No migrations exist yet (`migrations/` is intentionally empty — the first
-feature implementation defines Cadenza's initial schema). Once migrations
-exist, this section's policy applies:
+The Meeting Capture & Consent feature's migration
+(`migrations/1796595314322_meeting-capture-consent.sql`) is the first to
+ship, defining `meeting`, `recording_consent`, `transcript`, `segment`,
+`audit_log_entry`, and a `calendar_connection` singleton table (a scope
+addition beyond that spec's own Data Model — see the migration's comment).
+This section's policy applies from here on:
 
 - A migration that has already shipped (merged to `main`) is never edited in
   place; a schema change ships as a new migration.
@@ -29,6 +40,16 @@ exist, this section's policy applies:
 - Dropping or renaming a column/table that application code still reads is a
   breaking change: the required path is (1) stop reading/writing the old
   shape, (2) ship and verify that, (3) only then migrate the schema.
+- `audit_log_entry` must never gain a column that could carry `Segment.text`
+  or `RecordingConsent.objection_note` — see the migration's comment and the
+  feature spec's Risks section. Any schema change widening this table is a
+  breaking change to a GDPR-sensitive guarantee, not just a column add.
+
+`migrations/1796629608673_retention-sweep.sql` (Transcript & Recording
+Retention Sweep, F1c) widens `audit_log_entry.event` and `.reason_code`'s
+`CHECK` constraints to add `retention_expired` /
+`retention_window_expired` alongside the existing values — no column added,
+so the GDPR invariant above still holds.
 
 ## Configuration contract (environment variables)
 
@@ -40,6 +61,7 @@ exist, this section's policy applies:
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | `.env.example` | Same as above | Same as above |
 | `LINEAR_API_KEY` | `.env.example` | Same as above | Same as above |
 | `LLM_PROVIDER`, `ANTHROPIC_API_KEY` | `.env.example` | Same as above | Same as above |
+| `RETENTION_DAYS_TRANSCRIPTS` | `src/config.ts`, `.env.example` | Changing what "unset" means (it must stay fail-safe/no-op, never default to a number) or changing the unit | Scope reduction, not the spec's final shape: this is a global stand-in for the App Spec's per-Workspace `retention_days_transcripts` until a Workspace table exists (see `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md`); replacing it with a per-Workspace lookup is the expected follow-up, not a breaking change to flag here |
 
 A deployed instance's `.env` is operator-owned and not in version control;
 renaming or removing a variable without a deprecation note strands existing
