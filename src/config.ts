@@ -43,4 +43,8 @@ export const config = {
     clientSecret: optionalEnv("GOOGLE_OAUTH_CLIENT_SECRET"),
   },
   retentionDaysTranscripts: optionalPositiveInt("RETENTION_DAYS_TRANSCRIPTS"),
+  llm: {
+    provider: optionalEnv("LLM_PROVIDER"),
+    anthropicApiKey: optionalEnv("ANTHROPIC_API_KEY"),
+  },
 };

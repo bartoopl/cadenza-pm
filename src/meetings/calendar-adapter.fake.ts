@@ -1,5 +1,6 @@
 import {
   CalendarReconnectRequiredError,
+  type Attendee,
   type CalendarAdapter,
   type CalendarConnectionResult,
   type CalendarEvent,
@@ -13,6 +14,8 @@ import {
 export class FakeCalendarAdapter implements CalendarAdapter {
   private readonly accounts = new Map<string, CalendarEvent[]>();
   private revoked = new Set<string>();
+  private readonly attendeesByEvent = new Map<string, Attendee[]>();
+  private readonly brokenAttendeeEvents = new Set<string>();
 
   seedEvents(externalAccountRef: string, events: CalendarEvent[]): void {
     this.accounts.set(externalAccountRef, events);
@@ -38,5 +41,21 @@ export class FakeCalendarAdapter implements CalendarAdapter {
       throw new CalendarReconnectRequiredError();
     }
     return this.accounts.get(externalAccountRef) ?? [];
+  }
+
+  seedAttendees(calendarEventId: string, attendees: Attendee[]): void {
+    this.attendeesByEvent.set(calendarEventId, attendees);
+  }
+
+  /** Simulates the Calendar API being unreachable/erroring for this event (spec Edge Case 11). */
+  breakAttendeesFor(calendarEventId: string): void {
+    this.brokenAttendeeEvents.add(calendarEventId);
+  }
+
+  async getAttendees(calendarEventId: string): Promise<Attendee[]> {
+    if (this.brokenAttendeeEvents.has(calendarEventId)) {
+      throw new Error("Simulated Calendar API failure");
+    }
+    return this.attendeesByEvent.get(calendarEventId) ?? [];
   }
 }
