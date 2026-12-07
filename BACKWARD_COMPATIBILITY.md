@@ -45,6 +45,12 @@ This section's policy applies from here on:
   feature spec's Risks section. Any schema change widening this table is a
   breaking change to a GDPR-sensitive guarantee, not just a column add.
 
+`migrations/1796629608673_retention-sweep.sql` (Transcript & Recording
+Retention Sweep, F1c) widens `audit_log_entry.event` and `.reason_code`'s
+`CHECK` constraints to add `retention_expired` /
+`retention_window_expired` alongside the existing values — no column added,
+so the GDPR invariant above still holds.
+
 ## Configuration contract (environment variables)
 
 | Variable | Defined in | Breaking change is... | Required path |
@@ -55,6 +61,7 @@ This section's policy applies from here on:
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | `.env.example` | Same as above | Same as above |
 | `LINEAR_API_KEY` | `.env.example` | Same as above | Same as above |
 | `LLM_PROVIDER`, `ANTHROPIC_API_KEY` | `.env.example` | Same as above | Same as above |
+| `RETENTION_DAYS_TRANSCRIPTS` | `src/config.ts`, `.env.example` | Changing what "unset" means (it must stay fail-safe/no-op, never default to a number) or changing the unit | Scope reduction, not the spec's final shape: this is a global stand-in for the App Spec's per-Workspace `retention_days_transcripts` until a Workspace table exists (see `.ai/specs/2026-12-06-cadenza-transcript-retention-sweep.md`); replacing it with a per-Workspace lookup is the expected follow-up, not a breaking change to flag here |
 
 A deployed instance's `.env` is operator-owned and not in version control;
 renaming or removing a variable without a deprecation note strands existing
